@@ -103,7 +103,9 @@ async function handleRelease(req, env) {
 }
 
 async function getConfig(env) {
-  const { results } = await env.DB.prepare("SELECT key, value FROM config WHERE key IN ('period','holidays')").all();
+  const { results } = await env.DB.prepare(
+    "SELECT key, value FROM config WHERE key IN ('period','holidays','appName')"
+  ).all();
   const map = {};
   for (const r of results) {
     try {
@@ -115,12 +117,33 @@ async function getConfig(env) {
   return {
     period: map.period || { start: "2026-10-01", end: "2027-03-31", label: "2026年度後期" },
     holidays: map.holidays || {},
+    appName: map.appName || "掃除当番カレンダー",
   };
 }
 
 async function handleConfig(env) {
   const cfg = await getConfig(env);
   return json(cfg);
+}
+
+async function handleManifest(env) {
+  const { appName } = await getConfig(env);
+  return json({
+    name: appName,
+    short_name: appName.length > 10 ? appName.slice(0, 10) : appName,
+    description: "研究室の平日掃除当番を立候補制で登録・管理するアプリ",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    background_color: "#f5f2ea",
+    theme_color: "#1f7a6c",
+    lang: "ja",
+    icons: [
+      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icons/icon-512-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+    ],
+  });
 }
 
 function isAdmin(req, env) {
@@ -142,6 +165,19 @@ async function handleAdminPeriod(req, env) {
     .bind(JSON.stringify(period))
     .run();
   return json({ ok: true, period });
+}
+
+async function handleAdminAppName(req, env) {
+  if (!isAdmin(req, env)) return json({ error: "forbidden" }, 403);
+  const body = await req.json().catch(() => ({}));
+  const appName = (body.appName || "").trim();
+  if (!appName) return json({ error: "bad_name" }, 400);
+  await env.DB.prepare(
+    "INSERT INTO config (key, value) VALUES ('appName', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  )
+    .bind(JSON.stringify(appName))
+    .run();
+  return json({ ok: true, appName });
 }
 
 async function handleAdminHolidays(req, env) {
@@ -171,7 +207,7 @@ async function handleState(env) {
   }
   const claimed = claimRows.map((r) => r.member_id);
   const cfg = await getConfig(env);
-  return json({ days, claimed, members: MEMBERS, period: cfg.period, holidays: cfg.holidays });
+  return json({ days, claimed, members: MEMBERS, period: cfg.period, holidays: cfg.holidays, appName: cfg.appName });
 }
 
 async function loadDay(env, date) {
@@ -474,6 +510,7 @@ export default {
     if (path === "/api/config" && req.method === "GET") return handleConfig(env);
     if (path === "/api/admin/period" && req.method === "POST") return handleAdminPeriod(req, env);
     if (path === "/api/admin/holidays" && req.method === "POST") return handleAdminHolidays(req, env);
+    if (path === "/api/admin/appname" && req.method === "POST") return handleAdminAppName(req, env);
     if (path === "/api/push/public-key" && req.method === "GET") return handlePushPublicKey(env);
     if (path === "/api/push/subscribe" && req.method === "POST") return handlePushSubscribe(req, env);
     if (path === "/api/push/unsubscribe" && req.method === "POST") return handlePushUnsubscribe(req, env);
@@ -482,6 +519,8 @@ export default {
     if (dayMatch && req.method === "POST") return handleDayOp(req, env, dayMatch[1]);
 
     if (path.startsWith("/api/")) return json({ error: "not_found" }, 404);
+
+    if (path === "/manifest.json" && req.method === "GET") return handleManifest(env);
 
     return env.ASSETS.fetch(req);
   },

@@ -361,6 +361,7 @@ var RANGE_START = null;
 var RANGE_END = null;
 var HOLIDAYS = {};
 var PERIOD = {start:"", end:"", label:""};
+var APP_NAME = "掃除当番カレンダー";
 
 // group: "daily" = every day regardless of conditions, always check-all'able.
 //        "weekday" = scheduled by the calendar (a specific day of week, Nth
@@ -399,9 +400,15 @@ function sameDay(a,b){ return iso(a)===iso(b); }
 
 var HOLIDAY_EVE = {};
 
-function applyConfig(period, holidays){
+function applyConfig(period, holidays, appName){
   PERIOD = period || PERIOD;
   HOLIDAYS = holidays || {};
+  if(appName){
+    APP_NAME = appName;
+    document.title = APP_NAME;
+    var brandTitle = $(".brand .title");
+    if(brandTitle) brandTitle.textContent = APP_NAME;
+  }
   RANGE_START = parseIso(PERIOD.start);
   RANGE_END = parseIso(PERIOD.end);
 
@@ -851,7 +858,8 @@ async function init(){
   var cfgRes = await api("/api/config");
   applyConfig(
     cfgRes.ok ? cfgRes.data.period : {start:"2026-10-01", end:"2027-03-31", label:""},
-    cfgRes.ok ? cfgRes.data.holidays : {}
+    cfgRes.ok ? cfgRes.data.holidays : {},
+    cfgRes.ok ? cfgRes.data.appName : null
   );
   renderCalendar();
   renderStats();
@@ -902,7 +910,11 @@ function renderAdmin(){
     '<div><h3>管理</h3><div class="sub">現在の期間: '+escapeHtml(PERIOD.label||"")+'（'+escapeHtml(PERIOD.start||"")+' 〜 '+escapeHtml(PERIOD.end||"")+'）</div></div>'+
     '<button class="closebtn" id="adminClose">✕</button></div>'+
     '<div class="field"><label>管理パスワード</label><input type="password" id="adminPw" value="'+escapeHtml(pw)+'" placeholder="サーバーに設定したパスワード"></div>'+
-    '<div class="section-title" style="margin-top:16px;">次の期を設定する</div>'+
+    '<div class="section-title" style="margin-top:16px;">アプリ名を変更する</div>'+
+    '<div class="field"><label>アプリ名</label><input type="text" id="appNameInput" value="'+escapeHtml(APP_NAME)+'" placeholder="掃除当番カレンダー"></div>'+
+    '<div class="btnrow"><button class="btn" id="appNameSave">アプリ名を変更する</button></div>'+
+    '<div class="detail" style="margin-top:8px;">タイトルやホーム画面アイコンの名前が変わります。反映にはホーム画面のアイコンを一度削除して再追加が必要な場合があります。</div>'+
+    '<div class="section-title" style="margin-top:20px;">次の期を設定する</div>'+
     '<div class="field"><label>表示名（例: 2027年度前期）</label><input type="text" id="periodLabel" placeholder="2027年度前期"></div>'+
     '<div class="field"><label>開始日</label><input type="date" id="periodStart"></div>'+
     '<div class="field"><label>終了日</label><input type="date" id="periodEnd"></div>'+
@@ -910,6 +922,7 @@ function renderAdmin(){
     '<div class="detail" style="margin-top:8px;">切り替えても過去の担当記録は消えません。統計の「通算」は新しい開始日以降のみを数えます。</div>';
   $("#adminSheet").innerHTML = html;
   $("#adminClose").addEventListener("click", closeAdmin);
+  $("#appNameSave").addEventListener("click", saveAdminAppName);
   $("#periodSave").addEventListener("click", saveAdminPeriod);
 }
 
@@ -936,6 +949,28 @@ async function saveAdminPeriod(){
   renderCalendar(); renderStats();
   closeAdmin();
   toast("期間を切り替えました: "+(data.period.label||""));
+}
+
+async function saveAdminAppName(){
+  var pw = $("#adminPw").value.trim();
+  var appName = $("#appNameInput").value.trim();
+  if(!pw){ toast("パスワードを入力してください"); return; }
+  if(!appName){ toast("アプリ名を入力してください"); return; }
+  sessionStorage.setItem(ADMIN_KEY, pw);
+  var res;
+  try{
+    res = await fetch("/api/admin/appname", {
+      method:"POST",
+      headers:{"content-type":"application/json","x-admin-password":pw},
+      body: JSON.stringify({appName: appName})
+    });
+  }catch(e){ toast("通信に失敗しました"); return; }
+  if(res.status===403){ toast("パスワードが違います"); return; }
+  if(!res.ok){ toast("更新に失敗しました"); return; }
+  var data = await res.json();
+  applyConfig(PERIOD, HOLIDAYS, data.appName);
+  closeAdmin();
+  toast("アプリ名を変更しました: "+data.appName);
 }
 
 // ---------- PWA install ----------
