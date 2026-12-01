@@ -63,3 +63,12 @@ CREATE TABLE IF NOT EXISTS reservations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_reservations_target_date ON reservations(target_date);
+
+-- Links a member_id to the LINE userId the Bot saw once that person DM'd it
+-- their own name 1:1 (see handleLineWebhook). Lets us push an individual
+-- LINE message to just that person instead of the whole group.
+CREATE TABLE IF NOT EXISTS line_links (
+  member_id TEXT PRIMARY KEY,
+  line_user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);

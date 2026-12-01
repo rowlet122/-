@@ -180,11 +180,30 @@ async function handleAdminAppName(req, env) {
   return json({ ok: true, appName });
 }
 
-// Temporary helper for first-time LINE Bot setup: there is no API to list a
-// group's id, so this webhook just remembers the most recent group id LINE
-// sent an event from (e.g. someone messaging in the group the bot was
-// invited to), so it can be read back once and used as LINE_TARGET_ID.
-// Harmless to leave registered afterward — it only ever stores an id.
+async function replyLine(env, replyToken, text) {
+  if (!env.LINE_CHANNEL_ACCESS_TOKEN) return;
+  try {
+    const res = await fetch("https://api.line.me/v2/bot/message/reply", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + env.LINE_CHANNEL_ACCESS_TOKEN,
+      },
+      body: JSON.stringify({ replyToken, messages: [{ type: "text", text }] }),
+    });
+    if (!res.ok) console.error("line reply failed", res.status, await res.text());
+  } catch (e) {
+    console.error("line reply failed", e);
+  }
+}
+
+// Handles two things from the LINE webhook:
+// 1. (setup helper) remembers the most recent group id seen, since there's
+//    no API to list a group's id — read back via GET /api/admin/line-debug
+//    and used as LINE_TARGET_ID. Harmless to leave registered afterward.
+// 2. (account linking) a 1:1 text message whose content exactly matches one
+//    of the fixed member names links that member_id to the sender's LINE
+//    userId, so sendIndividual() can DM them directly afterward.
 async function handleLineWebhook(req, env) {
   try {
     const body = await req.json();
@@ -196,11 +215,63 @@ async function handleLineWebhook(req, env) {
           .bind(JSON.stringify({ groupId: event.source.groupId, capturedAt: new Date().toISOString() }))
           .run();
       }
+
+      if (
+        event.type === "message" &&
+        event.message &&
+        event.message.type === "text" &&
+        event.source &&
+        event.source.type === "user" &&
+        event.source.userId
+      ) {
+        const text = event.message.text.trim();
+        const member = MEMBERS.find((m) => m.name === text);
+        if (member) {
+          await env.DB.prepare(
+            "INSERT INTO line_links (member_id, line_user_id, created_at) VALUES (?, ?, ?) ON CONFLICT(member_id) DO UPDATE SET line_user_id = excluded.line_user_id"
+          )
+            .bind(member.id, event.source.userId, new Date().toISOString())
+            .run();
+          if (event.replyToken) {
+            await replyLine(env, event.replyToken, member.name + "さんとして登録しました。以後、個別の通知はここに届きます。");
+          }
+        } else if (event.replyToken) {
+          await replyLine(
+            env,
+            event.replyToken,
+            "名前が見つかりませんでした。掃除当番カレンダーに登録されている名前（高井・山本など）をそのまま送ってください。"
+          );
+        }
+      }
     }
   } catch (e) {
     /* LINE still needs a 200 even if the payload was unexpected */
   }
   return json({ ok: true });
+}
+
+async function sendIndividual(env, memberId, text) {
+  if (!env.LINE_CHANNEL_ACCESS_TOKEN || !memberId) return false;
+  const row = await env.DB.prepare("SELECT line_user_id FROM line_links WHERE member_id = ?").bind(memberId).first();
+  if (!row) return false;
+  try {
+    const res = await fetch("https://api.line.me/v2/bot/message/push", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + env.LINE_CHANNEL_ACCESS_TOKEN,
+      },
+      body: JSON.stringify({ to: row.line_user_id, messages: [{ type: "text", text }] }),
+    });
+    if (!res.ok) {
+      console.error("line individual push failed", res.status, await res.text());
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.error("line individual push failed", e);
+    return false;
+  }
 }
 
 async function handleLineDebug(req, env) {
@@ -585,7 +656,7 @@ async function handleDayOp(req, env, date) {
             "さん → " +
             (occupant.name || memberName(occupant.memberId)) +
             "さんへ。アプリで承認/却下してください。";
-          await sendNotification(env, text);
+          await sendIndividual(env, occupant.memberId, text);
         }
       }
       return json({ ok: true, day: data });
