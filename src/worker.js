@@ -529,8 +529,14 @@ async function countRecentAbsences(env, memberId) {
   return count;
 }
 
+// Temporary manual override, per request: force chaos-mode on for this one
+// member through the end of this month regardless of their actual recent
+// dotakyan count. Remove (or move the date) after 2026-12-31.
+const CHAOS_MANUAL_OVERRIDE = { memberId: "takahashi", until: "2026-12-31" };
+
 async function isChaosEligible(env, memberId) {
   if (!memberId) return false;
+  if (memberId === CHAOS_MANUAL_OVERRIDE.memberId && jstDateStr(0) <= CHAOS_MANUAL_OVERRIDE.until) return true;
   return (await countRecentAbsences(env, memberId)) >= CHAOS_ABSENCE_THRESHOLD;
 }
 
@@ -613,12 +619,10 @@ async function handleCreateReservation(req, env) {
   )
     .bind(kind, targetDate, startTime, endTime, JSON.stringify(safeItems), message, new Date().toISOString())
     .run();
-  // The daily 07:00 JST cron announces today's reservations, but that
-  // window may already have passed by the time this one was booked for
-  // today — so if it's for today, send it right away instead of silently
-  // missing today's announcement entirely. Future-dated ones still wait
-  // for the cron on their own day.
-  if (targetDate === jstDateStr(0)) await sendNotification(env, message);
+  // Announce every reservation to the group as soon as it's made (the
+  // in-app day-of popup, further down, is the separate same-day reminder
+  // for whoever opens the app that day).
+  await sendNotification(env, message);
   return json({ ok: true, id: res.meta.last_row_id, message });
 }
 
@@ -747,20 +751,6 @@ async function runReminder(cronExpr, env) {
   }
   const isMorningCheck = cronExpr === "0 22 * * *"; // 07:00 JST — check today
   const targetDate = isMorningCheck ? jstDateStr(0) : jstDateStr(1); // evening cron checks tomorrow
-
-  // Announce today's waste-disposal/solvent-pickup reservations once, the
-  // morning of the day they're actually due — not when they were created —
-  // so the reminder lands on whoever is around that day, not just the
-  // person who booked it. Weekend-eligible (pickups aren't tied to Tue/Thu).
-  if (isMorningCheck) {
-    const { results } = await env.DB
-      .prepare("SELECT message FROM reservations WHERE target_date = ? AND done = 0")
-      .bind(targetDate)
-      .all();
-    for (const row of results) {
-      await sendNotification(env, row.message);
-    }
-  }
 
   const dow = new Date(targetDate + "T00:00:00Z").getUTCDay();
   if (dow === 0 || dow === 6) return; // weekend, nothing scheduled
