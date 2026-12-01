@@ -660,9 +660,8 @@ function renderUserChip(){
 }
 
 function updateChaosMode(){
-  var on = isChaosEligible();
-  document.body.classList.toggle("chaos-mode", on);
-  $("#slotBtn").hidden = !on;
+  document.body.classList.toggle("chaos-mode", isChaosEligible());
+  $("#slotBtn").hidden = !isSlotEligible();
 }
 
 function monthLabel(mo){
@@ -1138,13 +1137,30 @@ function countRecentAbsences(memberId){
   });
   return count;
 }
-// Temporary manual override, per request: force chaos-mode on for this one
-// member through the end of this month regardless of their actual recent
-// dotakyan count. Remove (or move the date) after 2026-12-31. Mirrors the
-// same override in worker.js's isChaosEligible().
-var CHAOS_MANUAL_OVERRIDE = {memberId:"takahashi", until:"2026-12-31"};
+// Temporary manual overrides, per request: force chaos-mode on for these
+// members through the end of this month regardless of their actual recent
+// dotakyan count. `slot` controls the slot machine specifically — 山本
+// wants the chaos look/emoji flooding but not the slot machine. Remove (or
+// move the date) after 2026-12-31. Mirrors worker.js's same logic.
+var CHAOS_MANUAL_OVERRIDES = [
+  {memberId:"takahashi", until:"2026-12-31", slot:true},
+  {memberId:"yamamoto", until:"2026-12-31", slot:false}
+];
+function findChaosOverride(memberId){
+  var today = todayIso();
+  for(var i=0;i<CHAOS_MANUAL_OVERRIDES.length;i++){
+    var o = CHAOS_MANUAL_OVERRIDES[i];
+    if(o.memberId===memberId && today<=o.until) return o;
+  }
+  return null;
+}
 function isChaosEligible(){
-  if(state.memberId===CHAOS_MANUAL_OVERRIDE.memberId && todayIso()<=CHAOS_MANUAL_OVERRIDE.until) return true;
+  if(findChaosOverride(state.memberId)) return true;
+  return countRecentAbsences(state.memberId) >= CHAOS_ABSENCE_THRESHOLD;
+}
+function isSlotEligible(){
+  var override = findChaosOverride(state.memberId);
+  if(override) return override.slot;
   return countRecentAbsences(state.memberId) >= CHAOS_ABSENCE_THRESHOLD;
 }
 

@@ -529,14 +529,31 @@ async function countRecentAbsences(env, memberId) {
   return count;
 }
 
-// Temporary manual override, per request: force chaos-mode on for this one
-// member through the end of this month regardless of their actual recent
-// dotakyan count. Remove (or move the date) after 2026-12-31.
-const CHAOS_MANUAL_OVERRIDE = { memberId: "takahashi", until: "2026-12-31" };
+// Temporary manual overrides, per request: force chaos-mode on for these
+// members through the end of this month regardless of their actual recent
+// dotakyan count. `slot` controls the slot machine specifically — 山本
+// wants the chaos look/emoji flooding but not the slot machine or its
+// win-report notification. Remove (or move the date) after 2026-12-31.
+const CHAOS_MANUAL_OVERRIDES = [
+  { memberId: "takahashi", until: "2026-12-31", slot: true },
+  { memberId: "yamamoto", until: "2026-12-31", slot: false },
+];
+
+function findChaosOverride(memberId) {
+  const today = jstDateStr(0);
+  return CHAOS_MANUAL_OVERRIDES.find((o) => o.memberId === memberId && today <= o.until) || null;
+}
 
 async function isChaosEligible(env, memberId) {
   if (!memberId) return false;
-  if (memberId === CHAOS_MANUAL_OVERRIDE.memberId && jstDateStr(0) <= CHAOS_MANUAL_OVERRIDE.until) return true;
+  if (findChaosOverride(memberId)) return true;
+  return (await countRecentAbsences(env, memberId)) >= CHAOS_ABSENCE_THRESHOLD;
+}
+
+async function isSlotEligible(env, memberId) {
+  if (!memberId) return false;
+  const override = findChaosOverride(memberId);
+  if (override) return override.slot;
   return (await countRecentAbsences(env, memberId)) >= CHAOS_ABSENCE_THRESHOLD;
 }
 
@@ -558,7 +575,7 @@ function buildReservationMessage(kind, targetDate, startTime, endTime, items, ch
 
 async function handleSlotSpin(req, env) {
   const { memberId } = await getAuthMemberId(req, env);
-  if (!(await isChaosEligible(env, memberId))) return json({ error: "forbidden" }, 403);
+  if (!(await isSlotEligible(env, memberId))) return json({ error: "forbidden" }, 403);
   const win = Math.random() < 0.5;
   let emojis;
   if (win) {
