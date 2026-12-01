@@ -1481,7 +1481,7 @@ async function spinSlot(){
 
 function showSlotResult(result){
   var html = '<div class="slot-result '+(result.win?"win":"")+'">'+
-    (result.win ? "🎉🎊 当たり〜！！グループに報告しました 🎊🎉" : "残念、はずれ！")+
+    (result.win ? "🎉🎊 当たり〜！！グループに報告しました 🎊🎉<br>掃除頑張ろうとして偉い！" : "残念、はずれ！")+
     '</div><div class="btnrow"><button class="btn primary" id="slotSpin" style="flex:1;">もう一回回す</button></div>';
   $("#slotResultArea").innerHTML = html;
   $("#slotSpin").addEventListener("click", spinSlot);
