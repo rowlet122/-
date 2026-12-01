@@ -197,12 +197,27 @@ async function replyLine(env, replyToken, text) {
   }
 }
 
-// "見学 12/5 1400" (or with a year: "2026/12/5 1400"), optionally followed
-// by a free-text name/group: "見学 12/5 1400 ○○高校". "見学" alone (or
-// "見学予定"/"見学一覧") queries the upcoming list instead. Returns null
-// if `text` isn't a registration command.
-function parseTourCommand(text) {
-  const m = text.match(/^見学\s+(\S+)\s+(\d{3,4})(?:\s+(.+))?\s*$/);
+// Normalizes common full-width/typo variants (全角数字・記号、複数スペース
+// など) before parsing, so people don't have to think about exact
+// half-width punctuation when typing a command on a phone.
+function normalizeCommandText(text) {
+  return text
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)) // zenkaku digits
+    .replace(/[／]/g, "/")
+    .replace(/[：]/g, ":")
+    .replace(/[~〜]/g, "-")
+    .replace(/[\s　]+/g, " ") // any run of half/full-width whitespace -> one space
+    .trim();
+}
+
+// "見学 12/5 1400" (or with a year: "2026/12/5 1400", or "14:00" with a
+// colon), optionally followed by a free-text name/group:
+// "見学 12/5 1400 ○○高校". "見学" alone (or "見学予定"/"見学一覧") queries
+// the upcoming list instead. Returns null if `text` isn't a registration
+// command.
+function parseTourCommand(rawText) {
+  const text = normalizeCommandText(rawText);
+  const m = text.match(/^見学\s+(\S+)\s+(\d{1,2}:\d{2}|\d{3,4})(?:\s+(.+))?\s*$/);
   if (!m) return null;
   const dateParts = m[1].split(/[\/-]/).map(Number);
   let y, mo, d;
@@ -216,7 +231,7 @@ function parseTourCommand(text) {
     if (candidate < todayOnly) y += 1;
   } else return null;
   if (!mo || !d || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-  const hhmm = m[2].padStart(4, "0");
+  const hhmm = m[2].includes(":") ? m[2].replace(":", "").padStart(4, "0") : m[2].padStart(4, "0");
   const hh = +hhmm.slice(0, 2);
   const min = +hhmm.slice(2);
   if (hh > 23 || min > 59) return null;
