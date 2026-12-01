@@ -197,12 +197,12 @@ async function replyLine(env, replyToken, text) {
   }
 }
 
-// "見学 12/5 1400" (or with a year: "2026/12/5 1400") registers a lab-tour
-// reservation with just a start time (no colon, no end time); "見学" alone
-// (or "見学予定"/"見学一覧") queries the upcoming list instead. Returns
-// null if `text` isn't a registration command.
+// "見学 12/5 1400" (or with a year: "2026/12/5 1400"), optionally followed
+// by a free-text name/group: "見学 12/5 1400 ○○高校". "見学" alone (or
+// "見学予定"/"見学一覧") queries the upcoming list instead. Returns null
+// if `text` isn't a registration command.
 function parseTourCommand(text) {
-  const m = text.match(/^見学\s+(\S+)\s+(\d{3,4})\s*$/);
+  const m = text.match(/^見学\s+(\S+)\s+(\d{3,4})(?:\s+(.+))?\s*$/);
   if (!m) return null;
   const dateParts = m[1].split(/[\/-]/).map(Number);
   let y, mo, d;
@@ -223,6 +223,7 @@ function parseTourCommand(text) {
   return {
     targetDate: y + "-" + String(mo).padStart(2, "0") + "-" + String(d).padStart(2, "0"),
     startTime: String(hh).padStart(2, "0") + ":" + String(min).padStart(2, "0"),
+    name: m[3] ? m[3].trim().slice(0, 60) : "",
   };
 }
 
@@ -269,28 +270,46 @@ async function handleLineWebhook(req, env) {
         if (isTourQuery) {
           const { results } = await env.DB
             .prepare(
-              "SELECT target_date, start_time FROM reservations WHERE kind='tour' AND done=0 AND target_date >= ? ORDER BY target_date, start_time"
+              "SELECT target_date, start_time, items FROM reservations WHERE kind='tour' AND done=0 AND target_date >= ? ORDER BY target_date, start_time"
             )
             .bind(jstDateStr(0))
             .all();
           const replyText = results.length
             ? "📋 研究室見学の予定\n" +
-              results.map((r) => formatDateLabel(r.target_date) + " " + r.start_time).join("\n")
+              results
+                .map((r) => {
+                  let name = "";
+                  try {
+                    name = JSON.parse(r.items).name || "";
+                  } catch (e) {
+                    /* ignore corrupt row */
+                  }
+                  return formatDateLabel(r.target_date) + " " + r.start_time + (name ? "（" + name + "）" : "");
+                })
+                .join("\n")
             : "予定されている研究室見学はありません。";
           if (event.replyToken) await replyLine(env, event.replyToken, replyText);
         } else if (tourBooking) {
+          const tourItems = { name: tourBooking.name };
           const message = buildReservationMessage(
             "tour",
             tourBooking.targetDate,
             tourBooking.startTime,
             tourBooking.startTime,
-            {},
+            tourItems,
             false
           );
           await env.DB.prepare(
-            "INSERT INTO reservations (kind, target_date, start_time, end_time, items, message, done, created_at) VALUES ('tour', ?, ?, ?, '{}', ?, 0, ?)"
+            "INSERT INTO reservations (kind, target_date, start_time, end_time, items, message, done, created_at) VALUES ('tour', ?, ?, ?, ?, ?, 0, ?)"
           )
-            .bind(tourBooking.targetDate, tourBooking.startTime, tourBooking.startTime, message, new Date().toISOString())
+            .bind(
+              tourBooking.targetDate,
+              tourBooking.startTime,
+              tourBooking.startTime,
+              JSON.stringify(tourItems),
+              message,
+              new Date().toISOString()
+            )
             .run();
           await sendToAllLinkedMembers(env, message);
           // The bot's reply below is already visible to the group if that's
@@ -303,7 +322,7 @@ async function handleLineWebhook(req, env) {
             await replyLine(
               env,
               event.replyToken,
-              "形式が正しくありません。「見学 12/5 1400」のように送ってください。予定確認は「見学」とだけ送ってください。"
+              "形式が正しくありません。「見学 12/5 1400」（名前を付けるなら「見学 12/5 1400 ○○高校」）のように送ってください。予定確認は「見学」とだけ送ってください。"
             );
           }
         } else if (event.source.type === "user" && event.source.userId) {
@@ -666,7 +685,7 @@ function buildReservationMessage(kind, targetDate, startTime, endTime, items, ch
   if (kind === "pickup") {
     lines.push((items.solvent || "溶媒") + "汲み出し");
   } else if (kind === "tour") {
-    lines.push("🏫 研究室見学");
+    lines.push(items.name ? "🏫 研究室見学（" + items.name + "）" : "🏫 研究室見学");
   } else {
     for (const [key, label] of WASTE_ITEM_LABELS) {
       const n = Number(items[key]) || 0;
@@ -734,6 +753,8 @@ async function handleCreateReservation(req, env) {
       return acc;
     }, {});
     if (WASTE_ITEM_LABELS.every(([key]) => safeItems[key] === 0)) return json({ error: "bad_items" }, 400);
+  } else if (kind === "tour") {
+    safeItems = { name: String(items && items.name ? items.name : "").slice(0, 60) };
   }
   const chaos = await isChaosEligible(env, memberId);
   const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems, chaos);
