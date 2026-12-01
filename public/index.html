@@ -179,12 +179,16 @@ button{font-family:inherit;}
 }
 .tabbar-inner{display:flex; gap:6px; width:100%; max-width:560px;}
 .tabbtn{
-  flex:1; border:none; background:transparent; color:var(--text-dim);
+  position:relative; flex:1; border:none; background:transparent; color:var(--text-dim);
   padding:8px 4px; border-radius:12px; font-size:12px; font-weight:600;
   display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer;
 }
 .tabbtn.active{color:var(--accent); background:var(--accent-soft);}
 .tabbtn .ic{font-size:17px;}
+.tabdot{
+  position:absolute; top:4px; right:calc(50% - 20px); width:9px; height:9px;
+  border-radius:50%; background:var(--bad); border:2px solid var(--surface);
+}
 
 .card{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:14px;}
 .section-title{font-size:13px; font-weight:700; color:var(--text-dim); text-transform:uppercase; letter-spacing:.04em; margin-bottom:8px;}
@@ -252,6 +256,44 @@ button{font-family:inherit;}
 .rosterbtn.taken{opacity:.65;}
 .rosterbtn .tk{display:block; font-size:10px; font-weight:500; color:var(--text-dim); margin-top:3px;}
 
+.rsv-chiprow{display:grid; grid-template-columns:1fr 1fr; gap:10px;}
+.rsv-chip{
+  border:none; border-radius:16px; padding:16px 10px; cursor:pointer;
+  display:flex; flex-direction:column; align-items:center; gap:8px;
+  font-size:13.5px; font-weight:700; color:var(--accent-contrast);
+}
+.rsv-chip.waste{background:var(--accent);}
+.rsv-chip.pickup{background:var(--warn);}
+.rsv-chip-ic svg{width:26px;height:26px; display:block;}
+
+.stepper{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);}
+.stepper:last-child{border-bottom:none;}
+.stepper .lbl{font-size:13.5px; font-weight:600;}
+.stepper-ctl{display:flex; align-items:center; gap:10px;}
+.stepper-ctl button{
+  width:30px;height:30px;border-radius:9px;border:none;background:var(--surface-2);
+  color:var(--text); font-size:16px; font-weight:700; cursor:pointer;
+}
+.stepper-ctl .n{min-width:20px; text-align:center; font-weight:700; font-size:14px;}
+
+.modeToggle{display:flex; gap:6px; margin-bottom:12px;}
+.modeToggle button{
+  flex:1; border:1px solid var(--border); background:var(--surface-2); color:var(--text);
+  border-radius:10px; padding:9px 6px; font-size:12.5px; font-weight:700; cursor:pointer;
+}
+.modeToggle button.active{background:var(--accent); color:var(--accent-contrast); border-color:var(--accent);}
+
+.rsv-item{border:1px solid var(--border); border-radius:13px; padding:11px; margin-bottom:9px;}
+.rsv-item.done{opacity:.55;}
+.rsv-item .rsv-head{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;}
+.rsv-item .rsv-date{font-weight:700; font-size:13.5px;}
+.rsv-item .rsv-time{font-size:12px; color:var(--text-dim);}
+.rsv-item pre{
+  font-family:inherit; white-space:pre-wrap; font-size:12.5px; line-height:1.6;
+  background:var(--surface-2); border-radius:10px; padding:9px 10px; margin:0 0 8px;
+}
+.rsv-empty{font-size:12.5px; color:var(--text-dim); padding:6px 0;}
+
 .banner{background:var(--warn-soft); color:var(--warn); border-radius:12px; padding:10px 12px; font-size:12.5px; line-height:1.5;}
 .toast{
   position:fixed; left:50%; bottom:86px; transform:translateX(-50%); z-index:60;
@@ -298,6 +340,26 @@ button{font-family:inherit;}
     </div>
   </div>
 
+  <div id="reservationsView" hidden>
+    <div class="card" id="reservationChips">
+      <div class="section-title">廃液・溶媒の予約</div>
+      <div class="rsv-chiprow">
+        <button class="rsv-chip waste" id="rsvWasteChip">
+          <span class="rsv-chip-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M10 11v5"/><path d="M14 11v5"/><path d="M9 7V4h6v3"/></svg></span>
+          <span class="rsv-chip-label">廃液・付着を予約</span>
+        </button>
+        <button class="rsv-chip pickup" id="rsvPickupChip">
+          <span class="rsv-chip-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v5.5L5.5 16a2.5 2.5 0 0 0 2.1 3.8h8.8a2.5 2.5 0 0 0 2.1-3.8L14 8.5V3"/><path d="M8 15h8"/></svg></span>
+          <span class="rsv-chip-label">汲み出しを予約</span>
+        </button>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px;">
+      <div class="section-title">予約一覧</div>
+      <div id="reservationList"></div>
+    </div>
+  </div>
+
   <div id="statsView" hidden>
     <div class="card">
       <div class="monthnav" style="margin-bottom:10px;">
@@ -318,6 +380,7 @@ button{font-family:inherit;}
 <div class="tabbar">
   <div class="tabbar-inner">
     <button class="tabbtn active" data-tab="calendar"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg></span>カレンダー</button>
+    <button class="tabbtn" data-tab="reservations" id="reservationsTabBtn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11Z"/></svg></span>予約<span class="tabdot" id="reservationsTabDot" hidden></span></button>
     <button class="tabbtn" data-tab="stats"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="19" x2="5" y2="11"/><line x1="12" y1="19" x2="12" y2="5"/><line x1="19" y1="19" x2="19" y2="14"/></svg></span>統計</button>
   </div>
 </div>
@@ -332,6 +395,14 @@ button{font-family:inherit;}
 
 <div class="overlay" id="adminOverlay" hidden>
   <div class="sheet" id="adminSheet"></div>
+</div>
+
+<div class="overlay" id="reservationFormOverlay" hidden>
+  <div class="sheet" id="reservationFormSheet"></div>
+</div>
+
+<div class="overlay" id="reservationPopupOverlay" hidden>
+  <div class="sheet" id="reservationPopupSheet"></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -499,7 +570,9 @@ var state = {
   statsMonthIdx: 0,
   tab:"calendar",
   openDate:null,
-  online:false
+  online:false,
+  reservations:[],
+  reservationDraft:null
 };
 
 function $(sel){ return document.querySelector(sel); }
@@ -849,7 +922,10 @@ async function refreshState(){
   var claimed = {};
   (r.data.claimed||[]).forEach(function(id){ claimed[id]=true; });
   state.claimed = claimed;
+  state.reservations = r.data.reservations || [];
   renderCalendar(); renderStats();
+  if(state.tab==="reservations") renderReservationsTab();
+  updateReservationsTabDot();
   if(!state.memberId) renderLogin();
   if(state.openDate) renderDayModal();
 }
@@ -871,6 +947,7 @@ async function init(){
   renderUserChip();
   await refreshState();
   renderLogin();
+  checkTodayReservationPopup();
   setInterval(refreshState, 15000);
 }
 
@@ -971,6 +1048,253 @@ async function saveAdminAppName(){
   applyConfig(PERIOD, HOLIDAYS, data.appName);
   closeAdmin();
   toast("アプリ名を変更しました: "+data.appName);
+}
+
+// ---------- waste-disposal / solvent-pickup reservations ----------
+var WASTE_ITEM_DEFS = [
+  {key:"residue", label:"有機付着"},
+  {key:"organic", label:"有機廃液"},
+  {key:"water", label:"含水"},
+  {key:"flammable", label:"難燃(黄1)"}
+];
+var WEEKDAY_KANJI = ["日","月","火","水","木","金","土"];
+
+function copyText(text){
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text);
+      return true;
+    }
+  }catch(e){ /* fall through to legacy path */ }
+  try{
+    var ta=document.createElement("textarea");
+    ta.value=text; ta.style.position="fixed"; ta.style.left="-9999px";
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+    return true;
+  }catch(e){ return false; }
+}
+
+function formatDateLabel(dateStr){
+  var d = parseIso(dateStr);
+  return (d.getMonth()+1)+"/"+d.getDate()+"("+WEEKDAY_KANJI[d.getDay()]+")";
+}
+
+function computeEndTime(startTime, durationMin){
+  var parts = startTime.split(":");
+  var mins = (+parts[0])*60 + (+parts[1]) + durationMin;
+  mins = ((mins % 1440) + 1440) % 1440;
+  return pad(Math.floor(mins/60))+":"+pad(mins%60);
+}
+
+function nextWasteDefaultDate(){
+  var d = new Date(); d.setHours(0,0,0,0);
+  for(var i=1;i<=7;i++){
+    var cand = new Date(d); cand.setDate(cand.getDate()+i);
+    var dow = cand.getDay();
+    if(dow===3||dow===5) return iso(cand);
+  }
+  return iso(d);
+}
+
+function draftDuration(draft){
+  if(draft.kind==="pickup") return 20;
+  return draft.mode==="residue" ? 15 : 5;
+}
+
+function buildMessagePreview(draft){
+  var lines = [formatDateLabel(draft.targetDate)];
+  if(draft.kind==="pickup"){
+    lines.push((draft.solvent||"溶媒")+"汲み出し");
+  } else {
+    WASTE_ITEM_DEFS.forEach(function(def){
+      var n = draft.mode==="residue" && def.key!=="residue" ? 0 : (draft.items[def.key]||0);
+      if(n>0) lines.push(def.label+"×"+n);
+    });
+  }
+  var end = computeEndTime(draft.startTime, draftDuration(draft));
+  lines.push(draft.startTime+"-"+end);
+  lines.push("お願いします！");
+  return lines.join("\n");
+}
+
+function openReservationForm(kind){
+  state.reservationDraft = kind==="pickup"
+    ? {kind:"pickup", solvent:"", targetDate: todayIso(), startTime:"10:00"}
+    : {kind:"waste", mode:"full", items:{residue:0,organic:0,water:0,flammable:0}, targetDate: nextWasteDefaultDate(), startTime:"10:00"};
+  $("#reservationFormOverlay").hidden = false;
+  renderReservationForm();
+}
+function closeReservationForm(){ $("#reservationFormOverlay").hidden = true; }
+
+function renderReservationForm(){
+  var d = state.reservationDraft;
+  var isWaste = d.kind==="waste";
+  var html = '<div class="sheet-handle"></div><div class="sheet-head">'+
+    '<div><h3>'+(isWaste?"廃液・付着を予約":"汲み出しを予約")+'</h3><div class="sub">内容を選ぶとプレビューが更新されます</div></div>'+
+    '<button class="closebtn" id="rsvFormClose">✕</button></div>';
+
+  if(isWaste){
+    html += '<div class="modeToggle">'+
+      '<button data-mode="residue" class="'+(d.mode==="residue"?"active":"")+'">付着のみ（15分）</button>'+
+      '<button data-mode="full" class="'+(d.mode==="full"?"active":"")+'">廃液・付着（5分）</button>'+
+      '</div>';
+    html += '<div class="card" style="padding:4px 11px; margin-bottom:12px;">';
+    WASTE_ITEM_DEFS.forEach(function(def){
+      if(d.mode==="residue" && def.key!=="residue") return;
+      html += '<div class="stepper" data-item="'+def.key+'">'+
+        '<div class="lbl">'+def.label+'</div>'+
+        '<div class="stepper-ctl">'+
+        '<button data-step="-1">−</button>'+
+        '<div class="n">'+(d.items[def.key]||0)+'</div>'+
+        '<button data-step="1">＋</button>'+
+        '</div></div>';
+    });
+    html += '</div>';
+  } else {
+    html += '<div class="field"><label>溶媒名</label><input type="text" id="rsvSolvent" value="'+escapeHtml(d.solvent)+'" placeholder="例: 酢酸エチル"></div>';
+  }
+
+  html += '<div class="field"><label>実施日</label><input type="date" id="rsvDate" value="'+d.targetDate+'" min="'+todayIso()+'"></div>';
+  html += '<div class="field"><label>開始時刻</label><input type="time" id="rsvStart" value="'+d.startTime+'"></div>';
+  html += '<div class="detail" style="margin-bottom:10px;">所要時間: '+draftDuration(d)+'分（自動計算）</div>';
+  html += '<div class="section-title">送信プレビュー</div>';
+  html += '<pre id="rsvPreview">'+escapeHtml(buildMessagePreview(d))+'</pre>';
+  html += '<div class="btnrow"><button class="btn primary" id="rsvSubmit" style="flex:1;">この内容で予約する</button></div>';
+
+  $("#reservationFormSheet").innerHTML = html;
+  $("#rsvFormClose").addEventListener("click", closeReservationForm);
+  $("#rsvDate").addEventListener("change", function(){ d.targetDate=this.value; refreshReservationPreview(); });
+  $("#rsvStart").addEventListener("change", function(){ d.startTime=this.value; refreshReservationPreview(); });
+  $("#rsvSubmit").addEventListener("click", saveReservation);
+
+  if(isWaste){
+    document.querySelectorAll(".modeToggle button").forEach(function(b){
+      b.addEventListener("click", function(){ d.mode=b.dataset.mode; renderReservationForm(); });
+    });
+    document.querySelectorAll(".stepper").forEach(function(row){
+      var key = row.dataset.item;
+      row.querySelectorAll("[data-step]").forEach(function(b){
+        b.addEventListener("click", function(){
+          var delta = +b.dataset.step;
+          d.items[key] = Math.max(0, Math.min(99, (d.items[key]||0)+delta));
+          renderReservationForm();
+        });
+      });
+    });
+  } else {
+    $("#rsvSolvent").addEventListener("input", function(){ d.solvent=this.value; refreshReservationPreview(); });
+  }
+}
+
+function refreshReservationPreview(){
+  var pre = $("#rsvPreview");
+  if(pre) pre.textContent = buildMessagePreview(state.reservationDraft);
+  var detailEls = document.querySelectorAll("#reservationFormSheet .detail");
+  if(detailEls[0]) detailEls[0].textContent = "所要時間: "+draftDuration(state.reservationDraft)+"分（自動計算）";
+}
+
+async function saveReservation(){
+  var d = state.reservationDraft;
+  if(d.kind==="pickup" && !d.solvent.trim()){ toast("溶媒名を入力してください"); return; }
+  if(d.kind==="waste"){
+    var total = WASTE_ITEM_DEFS.reduce(function(sum, def){ return sum + (d.mode==="residue" && def.key!=="residue" ? 0 : (d.items[def.key]||0)); }, 0);
+    if(total===0){ toast("個数を1つ以上選んでください"); return; }
+  }
+  var items = d.kind==="pickup" ? {solvent: d.solvent.trim()} : Object.assign({}, d.items);
+  if(d.kind==="waste" && d.mode==="residue"){ items = {residue: d.items.residue, organic:0, water:0, flammable:0}; }
+  var endTime = computeEndTime(d.startTime, draftDuration(d));
+  var res = await api("/api/reservations", {method:"POST", body:{
+    kind: d.kind, targetDate: d.targetDate, startTime: d.startTime, endTime: endTime, items: items
+  }});
+  if(!res.ok){ toast("予約に失敗しました"); return; }
+  var copied = copyText(res.data.message);
+  closeReservationForm();
+  await refreshState();
+  toast(copied ? "予約しました。内容をコピーしました。LINEに貼り付けてください" : "予約しました");
+}
+
+async function toggleReservationDone(id, done){
+  await api("/api/reservations/"+id+"/done", {method:"POST", body:{done: done}});
+  await refreshState();
+}
+
+async function deleteReservation(id){
+  if(!confirm("この予約を取り消しますか？")) return;
+  await api("/api/reservations/"+id, {method:"DELETE"});
+  await refreshState();
+}
+
+function renderReservationList(container, list, emptyText){
+  if(!list.length){ container.innerHTML = '<div class="rsv-empty">'+emptyText+'</div>'; return; }
+  var html = "";
+  list.forEach(function(r){
+    html += '<div class="rsv-item '+(r.done?"done":"")+'" data-id="'+r.id+'">'+
+      '<div class="rsv-head"><div class="rsv-date">'+formatDateLabel(r.targetDate)+(r.done?"（完了）":"")+'</div>'+
+      '<div class="rsv-time">'+r.startTime+'-'+r.endTime+'</div></div>'+
+      '<pre>'+escapeHtml(r.message)+'</pre>'+
+      '<div class="btnrow">'+
+      '<button class="btn ghost" data-copy="'+r.id+'">コピー</button>'+
+      '<button class="btn '+(r.done?"ghost":"primary")+'" data-done="'+r.id+'">'+(r.done?"未完了に戻す":"完了にする")+'</button>'+
+      '<button class="btn danger" data-del="'+r.id+'">取消</button>'+
+      '</div></div>';
+  });
+  container.innerHTML = html;
+  list.forEach(function(r){
+    var copyBtn = container.querySelector('[data-copy="'+r.id+'"]');
+    if(copyBtn) copyBtn.addEventListener("click", function(){ copyText(r.message); toast("コピーしました"); });
+    var doneBtn = container.querySelector('[data-done="'+r.id+'"]');
+    if(doneBtn) doneBtn.addEventListener("click", function(){ toggleReservationDone(r.id, !r.done); });
+    var delBtn = container.querySelector('[data-del="'+r.id+'"]');
+    if(delBtn) delBtn.addEventListener("click", function(){ deleteReservation(r.id); });
+  });
+}
+
+function renderReservationsTab(){
+  var sorted = (state.reservations||[]).slice().sort(function(a,b){
+    return (a.targetDate+a.startTime).localeCompare(b.targetDate+b.startTime);
+  });
+  renderReservationList($("#reservationList"), sorted, "予約はまだありません");
+}
+
+function updateReservationsTabDot(){
+  var hasToday = (state.reservations||[]).some(function(r){ return r.targetDate===todayIso() && !r.done; });
+  $("#reservationsTabDot").hidden = !hasToday;
+}
+
+function checkTodayReservationPopup(){
+  var todays = (state.reservations||[]).filter(function(r){ return r.targetDate===todayIso() && !r.done; });
+  if(!todays.length) return;
+  var html = '<div class="sheet-handle"></div><div class="sheet-head">'+
+    '<div><h3>🧹 本日の廃液・汲み出し予定</h3><div class="sub">忘れずに実施してください</div></div>'+
+    '<button class="closebtn" id="rsvPopupClose">✕</button></div>';
+  var listHtml = "";
+  todays.forEach(function(r){
+    listHtml += '<div class="rsv-item" data-id="'+r.id+'">'+
+      '<div class="rsv-head"><div class="rsv-date">'+formatDateLabel(r.targetDate)+'</div>'+
+      '<div class="rsv-time">'+r.startTime+'-'+r.endTime+'</div></div>'+
+      '<pre>'+escapeHtml(r.message)+'</pre>'+
+      '<div class="btnrow">'+
+      '<button class="btn ghost" data-copy="'+r.id+'">コピー</button>'+
+      '<button class="btn primary" data-done="'+r.id+'">完了にする</button>'+
+      '</div></div>';
+  });
+  html += listHtml;
+  $("#reservationPopupSheet").innerHTML = html;
+  $("#rsvPopupClose").addEventListener("click", function(){ $("#reservationPopupOverlay").hidden = true; });
+  todays.forEach(function(r){
+    var copyBtn = $("#reservationPopupSheet").querySelector('[data-copy="'+r.id+'"]');
+    if(copyBtn) copyBtn.addEventListener("click", function(){ copyText(r.message); toast("コピーしました"); });
+    var doneBtn = $("#reservationPopupSheet").querySelector('[data-done="'+r.id+'"]');
+    if(doneBtn) doneBtn.addEventListener("click", async function(){
+      await toggleReservationDone(r.id, true);
+      var remaining = (state.reservations||[]).filter(function(x){ return x.targetDate===todayIso() && !x.done; });
+      if(!remaining.length) $("#reservationPopupOverlay").hidden = true;
+      else checkTodayReservationPopup();
+    });
+  });
+  $("#reservationPopupOverlay").hidden = false;
 }
 
 // ---------- PWA install ----------
@@ -1187,14 +1511,18 @@ $("#userChip").addEventListener("click", changeIdentity);
 $("#adminBtn").addEventListener("click", openAdmin);
 $("#installBtn").addEventListener("click", handleInstallClick);
 $("#notifyBtn").addEventListener("click", enablePush);
+$("#rsvWasteChip").addEventListener("click", function(){ openReservationForm("waste"); });
+$("#rsvPickupChip").addEventListener("click", function(){ openReservationForm("pickup"); });
 document.querySelectorAll(".tabbtn").forEach(function(b){
   b.addEventListener("click", function(){
     document.querySelectorAll(".tabbtn").forEach(function(x){ x.classList.remove("active"); });
     b.classList.add("active");
     state.tab = b.dataset.tab;
     $("#calendarView").hidden = state.tab!=="calendar";
+    $("#reservationsView").hidden = state.tab!=="reservations";
     $("#statsView").hidden = state.tab!=="stats";
     if(state.tab==="stats") renderStats();
+    if(state.tab==="reservations") renderReservationsTab();
   });
 });
 

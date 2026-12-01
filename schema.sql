@@ -44,3 +44,22 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   member_id TEXT,
   created_at TEXT NOT NULL
 );
+
+-- Waste-disposal / solvent-pickup reservations. `kind` is 'waste' (廃液・付着)
+-- or 'pickup' (溶媒汲み出し); `items` is a JSON blob whose shape depends on
+-- kind (waste: per-category counts, pickup: the solvent name). `message` is
+-- the server-generated LINE-ready text, stored so the reservation list and
+-- the day-of popup can just display it without recomputing.
+CREATE TABLE IF NOT EXISTS reservations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  target_date TEXT NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  items TEXT NOT NULL,
+  message TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reservations_target_date ON reservations(target_date);

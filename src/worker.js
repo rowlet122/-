@@ -207,7 +207,16 @@ async function handleState(env) {
   }
   const claimed = claimRows.map((r) => r.member_id);
   const cfg = await getConfig(env);
-  return json({ days, claimed, members: MEMBERS, period: cfg.period, holidays: cfg.holidays, appName: cfg.appName });
+  const reservations = await handleListReservations(env);
+  return json({
+    days,
+    claimed,
+    members: MEMBERS,
+    period: cfg.period,
+    holidays: cfg.holidays,
+    appName: cfg.appName,
+    reservations,
+  });
 }
 
 async function loadDay(env, date) {
@@ -357,6 +366,97 @@ async function sendNotification(env, text) {
   } catch (e) {
     console.error("notify failed", e);
   }
+}
+
+// ---------- waste-disposal / solvent-pickup reservations ----------
+// kind "waste": 廃液・付着 (residue + the three waste-liquid categories).
+// kind "pickup": 溶媒汲み出し (solvent draw-out), just a free-text solvent name.
+const WASTE_ITEM_LABELS = [
+  ["residue", "有機付着"],
+  ["organic", "有機廃液"],
+  ["water", "含水"],
+  ["flammable", "難燃(黄1)"],
+];
+const WEEKDAY_KANJI = ["日", "月", "火", "水", "木", "金", "土"];
+
+function formatDateLabel(dateStr) {
+  const d = new Date(dateStr + "T00:00:00Z");
+  const md = dateStr.slice(5).replace(/^0?(\d+)-0?(\d+)$/, "$1/$2");
+  return md + "(" + WEEKDAY_KANJI[d.getUTCDay()] + ")";
+}
+
+function buildReservationMessage(kind, targetDate, startTime, endTime, items) {
+  const lines = [formatDateLabel(targetDate)];
+  if (kind === "pickup") {
+    lines.push((items.solvent || "溶媒") + "汲み出し");
+  } else {
+    for (const [key, label] of WASTE_ITEM_LABELS) {
+      const n = Number(items[key]) || 0;
+      if (n > 0) lines.push(label + "×" + n);
+    }
+  }
+  lines.push(startTime + "-" + endTime);
+  lines.push("お願いします！");
+  return lines.join("\n");
+}
+
+async function handleListReservations(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT id, kind, target_date, start_time, end_time, items, message, done FROM reservations ORDER BY target_date, start_time"
+  ).all();
+  const reservations = results.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    targetDate: r.target_date,
+    startTime: r.start_time,
+    endTime: r.end_time,
+    items: JSON.parse(r.items),
+    message: r.message,
+    done: !!r.done,
+  }));
+  return reservations;
+}
+
+async function handleCreateReservation(req, env) {
+  const body = await req.json().catch(() => ({}));
+  const { kind, targetDate, startTime, endTime, items } = body;
+  if (kind !== "waste" && kind !== "pickup") return json({ error: "bad_kind" }, 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate || "")) return json({ error: "bad_date" }, 400);
+  if (!/^\d{2}:\d{2}$/.test(startTime || "") || !/^\d{2}:\d{2}$/.test(endTime || "")) {
+    return json({ error: "bad_time" }, 400);
+  }
+  const safeItems =
+    kind === "pickup"
+      ? { solvent: String(items && items.solvent ? items.solvent : "").slice(0, 60) }
+      : WASTE_ITEM_LABELS.reduce((acc, [key]) => {
+          acc[key] = Math.max(0, Math.min(99, Number(items && items[key]) || 0));
+          return acc;
+        }, {});
+  if (kind === "pickup" && !safeItems.solvent) return json({ error: "bad_items" }, 400);
+  if (kind === "waste" && WASTE_ITEM_LABELS.every(([key]) => safeItems[key] === 0)) {
+    return json({ error: "bad_items" }, 400);
+  }
+  const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems);
+  const res = await env.DB.prepare(
+    "INSERT INTO reservations (kind, target_date, start_time, end_time, items, message, done, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)"
+  )
+    .bind(kind, targetDate, startTime, endTime, JSON.stringify(safeItems), message, new Date().toISOString())
+    .run();
+  return json({ ok: true, id: res.meta.last_row_id, message });
+}
+
+async function handleReservationDone(req, env, id) {
+  const body = await req.json().catch(() => ({}));
+  const done = body.done === false ? 0 : 1;
+  const res = await env.DB.prepare("UPDATE reservations SET done = ? WHERE id = ?").bind(done, id).run();
+  if (res.meta.changes === 0) return json({ error: "not_found" }, 404);
+  return json({ ok: true });
+}
+
+async function handleDeleteReservation(env, id) {
+  const res = await env.DB.prepare("DELETE FROM reservations WHERE id = ?").bind(id).run();
+  if (res.meta.changes === 0) return json({ error: "not_found" }, 404);
+  return json({ ok: true });
 }
 
 async function handleDayOp(req, env, date) {
@@ -517,6 +617,12 @@ export default {
 
     const dayMatch = path.match(/^\/api\/day\/(\d{4}-\d{2}-\d{2})$/);
     if (dayMatch && req.method === "POST") return handleDayOp(req, env, dayMatch[1]);
+
+    if (path === "/api/reservations" && req.method === "POST") return handleCreateReservation(req, env);
+    const reservationMatch = path.match(/^\/api\/reservations\/(\d+)$/);
+    if (reservationMatch && req.method === "DELETE") return handleDeleteReservation(env, reservationMatch[1]);
+    const reservationDoneMatch = path.match(/^\/api\/reservations\/(\d+)\/done$/);
+    if (reservationDoneMatch && req.method === "POST") return handleReservationDone(req, env, reservationDoneMatch[1]);
 
     if (path.startsWith("/api/")) return json({ error: "not_found" }, 404);
 
