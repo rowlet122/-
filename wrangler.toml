@@ -5,6 +5,12 @@ compatibility_date = "2024-11-01"
 [assets]
 directory = "./public"
 binding = "ASSETS"
+# Without this, requests whose path matches an uploaded file (like / or
+# /index.html) are served straight from Cloudflare's edge, bypassing the
+# Worker's fetch handler entirely — which is why the no-store override
+# added there never actually ran. This forces every request through the
+# Worker first.
+run_worker_first = true
 
 [[d1_databases]]
 binding = "DB"
