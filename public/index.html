@@ -294,6 +294,33 @@ button{font-family:inherit;}
 }
 .rsv-empty{font-size:12.5px; color:var(--text-dim); padding:6px 0;}
 
+/* ---- chaos-mode easter egg (one specific login only) ---- */
+@keyframes chaosRainbow{
+  0%{background-position:0% 50%;} 50%{background-position:100% 50%;} 100%{background-position:0% 50%;}
+}
+body.chaos-mode .topbar{
+  background:linear-gradient(90deg,#ff3cac,#784ba0,#2b86c5,#36d1a7,#f7d038,#ff3cac);
+  background-size:300% 300%; animation:chaosRainbow 6s linear infinite;
+  border-radius:0 0 14px 14px;
+}
+body.chaos-mode .brand .title, body.chaos-mode .brand .mark{ color:#fff; }
+body.chaos-mode .brand .mark{ background:rgba(255,255,255,.25); }
+body.chaos-mode .tabbtn.active{
+  background:linear-gradient(90deg,#ff3cac,#784ba0,#2b86c5,#36d1a7,#f7d038,#ff3cac);
+  background-size:300% 300%; animation:chaosRainbow 6s linear infinite; color:#fff;
+}
+body.chaos-mode #monthLabel, body.chaos-mode #statsMonthLabel{ font-size:1.1em; }
+
+.slot-reels{display:flex; gap:10px; justify-content:center; margin:16px 0;}
+.slot-reel{
+  width:72px; height:72px; border-radius:14px; background:var(--surface-2);
+  display:flex; align-items:center; justify-content:center; font-size:34px;
+  border:2px solid var(--border); overflow:hidden;
+}
+.slot-reel.spinning{ animation:chaosRainbow .25s linear infinite; }
+.slot-result{text-align:center; font-weight:800; font-size:16px; margin-bottom:10px;}
+.slot-result.win{color:var(--good);}
+
 .banner{background:var(--warn-soft); color:var(--warn); border-radius:12px; padding:10px 12px; font-size:12.5px; line-height:1.5;}
 .toast{
   position:fixed; left:50%; bottom:86px; transform:translateX(-50%); z-index:60;
@@ -312,6 +339,7 @@ button{font-family:inherit;}
     <div style="display:flex; align-items:center; gap:6px;">
       <button class="iconbtn" id="installBtn" title="ホーム画面に追加" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/></svg></button>
       <button class="iconbtn" id="notifyBtn" title="通知を許可"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 4.5 1.5 6 2 7H4c.5-1 2-2.5 2-7Z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg></button>
+      <button class="iconbtn" id="slotBtn" title="スロット" hidden>🎰</button>
       <button class="iconbtn" id="adminBtn" title="管理"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="7" cy="18" r="2"/></svg></button>
       <button class="userchip offline" id="userChip"><span class="dot"></span><span id="userChipLabel">未ログイン</span></button>
     </div>
@@ -403,6 +431,10 @@ button{font-family:inherit;}
 
 <div class="overlay" id="reservationPopupOverlay" hidden>
   <div class="sheet" id="reservationPopupSheet"></div>
+</div>
+
+<div class="overlay" id="slotOverlay" hidden>
+  <div class="sheet" id="slotSheet"></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -624,9 +656,17 @@ function renderUserChip(){
     chip.classList.add("offline");
     label.textContent = "未ログイン";
   }
+  document.body.classList.toggle("chaos-mode", state.memberId===CHAOS_MEMBER_ID);
+  $("#slotBtn").hidden = state.memberId!==CHAOS_MEMBER_ID;
 }
 
-function monthLabel(mo){ return mo.y+"年"+(mo.m+1)+"月"; }
+function monthLabel(mo){
+  var base = mo.y+"年"+(mo.m+1)+"月";
+  if(state.memberId===CHAOS_MEMBER_ID){
+    return pickChaosEmoji()+pickChaosEmoji()+" "+base+" "+pickChaosEmoji()+pickChaosEmoji();
+  }
+  return base;
+}
 
 function renderMonthInto(container, mo){
   container.innerHTML = "";
@@ -1059,6 +1099,22 @@ var WASTE_ITEM_DEFS = [
 ];
 var WEEKDAY_KANJI = ["日","月","火","水","木","金","土"];
 
+// Easter egg scoped to one specific login (高橋): chaotic emoji everywhere
+// they compose text, plus a slot machine. Harmless novelty, see worker.js
+// for the matching server-side logic (message storage, slot spin/report).
+var CHAOS_MEMBER_ID = "takahashi";
+var CHAOS_EMOJI = [
+  "🌈","🥳","🫪","😹","👊","👹","🥵","👶","💋","👰🏻‍♂️",
+  "🧌","🧜🏿‍♂️","🫃🏻","👨🏻‍❤️‍💋‍👨🏿","✨","👙","🩱","👑","🌝","🏩","💕"
+];
+function pickChaosEmoji(){ return CHAOS_EMOJI[Math.floor(Math.random()*CHAOS_EMOJI.length)]; }
+function chaosLine(line){
+  var pre="", post="", i;
+  for(i=0;i<2+Math.floor(Math.random()*3);i++) pre+=pickChaosEmoji();
+  for(i=0;i<2+Math.floor(Math.random()*3);i++) post+=pickChaosEmoji();
+  return pre+" "+line+" "+post;
+}
+
 function copyText(text){
   try{
     if(navigator.clipboard && navigator.clipboard.writeText){
@@ -1116,6 +1172,7 @@ function buildMessagePreview(draft){
   var end = computeEndTime(draft.startTime, draftDuration(draft));
   lines.push(draft.startTime+"-"+end);
   lines.push("お願いします！");
+  if(state.memberId===CHAOS_MEMBER_ID) lines = lines.map(chaosLine);
   return lines.join("\n");
 }
 
@@ -1295,6 +1352,44 @@ function checkTodayReservationPopup(){
     });
   });
   $("#reservationPopupOverlay").hidden = false;
+}
+
+// ---------- slot machine (chaos-mode easter egg) ----------
+function openSlot(){
+  $("#slotOverlay").hidden = false;
+  renderSlot(null);
+}
+function closeSlot(){ $("#slotOverlay").hidden = true; }
+
+function renderSlot(result){
+  var reels = result ? result.emojis : ["🎰","🎰","🎰"];
+  var html = '<div class="sheet-handle"></div><div class="sheet-head">'+
+    '<div><h3>🎰 高橋専用スロット</h3><div class="sub">揃ったらグループに自動報告されます</div></div>'+
+    '<button class="closebtn" id="slotClose">✕</button></div>'+
+    '<div class="slot-reels" id="slotReels">'+
+    reels.map(function(e){ return '<div class="slot-reel">'+e+'</div>'; }).join("")+
+    '</div>';
+  if(result){
+    html += '<div class="slot-result '+(result.win?"win":"")+'">'+(result.win?"🎉🎊 当たり〜！！グループに報告しました 🎊🎉":"残念、はずれ！もう一回？")+'</div>';
+  }
+  html += '<div class="btnrow"><button class="btn primary" id="slotSpin" style="flex:1;">'+(result?"もう一回回す":"レバーを回す")+'</button></div>';
+  $("#slotSheet").innerHTML = html;
+  $("#slotClose").addEventListener("click", closeSlot);
+  $("#slotSpin").addEventListener("click", spinSlot);
+}
+
+async function spinSlot(){
+  var reelEls = document.querySelectorAll("#slotReels .slot-reel");
+  reelEls.forEach(function(el){ el.classList.add("spinning"); });
+  $("#slotSpin").disabled = true;
+  var spinTimer = setInterval(function(){
+    reelEls.forEach(function(el){ el.textContent = pickChaosEmoji(); });
+  }, 80);
+  var res = await api("/api/slot/spin", {method:"POST"});
+  await new Promise(function(r){ setTimeout(r, 900); });
+  clearInterval(spinTimer);
+  if(!res.ok){ toast("スロットに失敗しました"); $("#slotSpin").disabled=false; reelEls.forEach(function(el){ el.classList.remove("spinning"); }); return; }
+  renderSlot(res.data);
 }
 
 // ---------- PWA install ----------
@@ -1513,6 +1608,7 @@ $("#installBtn").addEventListener("click", handleInstallClick);
 $("#notifyBtn").addEventListener("click", enablePush);
 $("#rsvWasteChip").addEventListener("click", function(){ openReservationForm("waste"); });
 $("#rsvPickupChip").addEventListener("click", function(){ openReservationForm("pickup"); });
+$("#slotBtn").addEventListener("click", openSlot);
 document.querySelectorAll(".tabbtn").forEach(function(b){
   b.addEventListener("click", function(){
     document.querySelectorAll(".tabbtn").forEach(function(x){ x.classList.remove("active"); });

@@ -385,7 +385,25 @@ function formatDateLabel(dateStr) {
   return md + "(" + WEEKDAY_KANJI[d.getUTCDay()] + ")";
 }
 
-function buildReservationMessage(kind, targetDate, startTime, endTime, items) {
+// A little easter egg for one specific member (高橋): their composed messages
+// get flooded with chaotic emoji, and they get access to a slot machine that
+// auto-reports a win to the notification channel. Harmless novelty, scoped
+// entirely to this one member's own login.
+const CHAOS_MEMBER_ID = "takahashi";
+const CHAOS_EMOJI = [
+  "🌈", "🥳", "🫪", "😹", "👊", "👹", "🥵", "👶", "💋", "👰🏻‍♂️",
+  "🧌", "🧜🏿‍♂️", "🫃🏻", "👨🏻‍❤️‍💋‍👨🏿", "✨", "👙", "🩱", "👑", "🌝", "🏩", "💕",
+];
+function pickChaosEmoji() {
+  return CHAOS_EMOJI[Math.floor(Math.random() * CHAOS_EMOJI.length)];
+}
+function chaosLine(line) {
+  const pre = Array.from({ length: 2 + Math.floor(Math.random() * 3) }, pickChaosEmoji).join("");
+  const post = Array.from({ length: 2 + Math.floor(Math.random() * 3) }, pickChaosEmoji).join("");
+  return pre + " " + line + " " + post;
+}
+
+function buildReservationMessage(kind, targetDate, startTime, endTime, items, creatorId) {
   const lines = [formatDateLabel(targetDate)];
   if (kind === "pickup") {
     lines.push((items.solvent || "溶媒") + "汲み出し");
@@ -397,7 +415,27 @@ function buildReservationMessage(kind, targetDate, startTime, endTime, items) {
   }
   lines.push(startTime + "-" + endTime);
   lines.push("お願いします！");
+  if (creatorId === CHAOS_MEMBER_ID) return lines.map(chaosLine).join("\n");
   return lines.join("\n");
+}
+
+async function handleSlotSpin(req, env) {
+  const { memberId } = await getAuthMemberId(req, env);
+  if (memberId !== CHAOS_MEMBER_ID) return json({ error: "forbidden" }, 403);
+  const win = Math.random() < 0.5;
+  let emojis;
+  if (win) {
+    const e = pickChaosEmoji();
+    emojis = [e, e, e];
+  } else {
+    emojis = [pickChaosEmoji(), pickChaosEmoji(), pickChaosEmoji()];
+    if (emojis[0] === emojis[1] && emojis[1] === emojis[2]) emojis[2] = pickChaosEmoji();
+  }
+  if (win) {
+    const text = chaosLine("🎰🎉当たり〜！！高橋が引いた絵文字: " + emojis.join("") + "🎉🎰");
+    await sendNotification(env, text);
+  }
+  return json({ ok: true, win, emojis });
 }
 
 async function handleListReservations(env) {
@@ -418,6 +456,7 @@ async function handleListReservations(env) {
 }
 
 async function handleCreateReservation(req, env) {
+  const { memberId } = await getAuthMemberId(req, env);
   const body = await req.json().catch(() => ({}));
   const { kind, targetDate, startTime, endTime, items } = body;
   if (kind !== "waste" && kind !== "pickup") return json({ error: "bad_kind" }, 400);
@@ -436,7 +475,7 @@ async function handleCreateReservation(req, env) {
   if (kind === "waste" && WASTE_ITEM_LABELS.every(([key]) => safeItems[key] === 0)) {
     return json({ error: "bad_items" }, 400);
   }
-  const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems);
+  const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems, memberId);
   const res = await env.DB.prepare(
     "INSERT INTO reservations (kind, target_date, start_time, end_time, items, message, done, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)"
   )
@@ -623,6 +662,7 @@ export default {
     if (reservationMatch && req.method === "DELETE") return handleDeleteReservation(env, reservationMatch[1]);
     const reservationDoneMatch = path.match(/^\/api\/reservations\/(\d+)\/done$/);
     if (reservationDoneMatch && req.method === "POST") return handleReservationDone(req, env, reservationDoneMatch[1]);
+    if (path === "/api/slot/spin" && req.method === "POST") return handleSlotSpin(req, env);
 
     if (path.startsWith("/api/")) return json({ error: "not_found" }, 404);
 
