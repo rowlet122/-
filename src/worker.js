@@ -180,6 +180,36 @@ async function handleAdminAppName(req, env) {
   return json({ ok: true, appName });
 }
 
+// Temporary helper for first-time LINE Bot setup: there is no API to list a
+// group's id, so this webhook just remembers the most recent group id LINE
+// sent an event from (e.g. someone messaging in the group the bot was
+// invited to), so it can be read back once and used as LINE_TARGET_ID.
+// Harmless to leave registered afterward — it only ever stores an id.
+async function handleLineWebhook(req, env) {
+  try {
+    const body = await req.json();
+    for (const event of body.events || []) {
+      if (event.source && event.source.type === "group" && event.source.groupId) {
+        await env.DB.prepare(
+          "INSERT INTO config (key, value) VALUES ('line_debug', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+          .bind(JSON.stringify({ groupId: event.source.groupId, capturedAt: new Date().toISOString() }))
+          .run();
+      }
+    }
+  } catch (e) {
+    /* LINE still needs a 200 even if the payload was unexpected */
+  }
+  return json({ ok: true });
+}
+
+async function handleLineDebug(req, env) {
+  if (!isAdmin(req, env)) return json({ error: "forbidden" }, 403);
+  const row = await env.DB.prepare("SELECT value FROM config WHERE key = 'line_debug'").first();
+  if (!row) return json({ groupId: null });
+  return json(JSON.parse(row.value));
+}
+
 async function handleAdminHolidays(req, env) {
   if (!isAdmin(req, env)) return json({ error: "forbidden" }, 403);
   const body = await req.json().catch(() => ({}));
@@ -679,6 +709,8 @@ export default {
     if (path === "/api/admin/period" && req.method === "POST") return handleAdminPeriod(req, env);
     if (path === "/api/admin/holidays" && req.method === "POST") return handleAdminHolidays(req, env);
     if (path === "/api/admin/appname" && req.method === "POST") return handleAdminAppName(req, env);
+    if (path === "/api/line/webhook" && req.method === "POST") return handleLineWebhook(req, env);
+    if (path === "/api/admin/line-debug" && req.method === "GET") return handleLineDebug(req, env);
     if (path === "/api/push/public-key" && req.method === "GET") return handlePushPublicKey(env);
     if (path === "/api/push/subscribe" && req.method === "POST") return handlePushSubscribe(req, env);
     if (path === "/api/push/unsubscribe" && req.method === "POST") return handlePushUnsubscribe(req, env);
