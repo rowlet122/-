@@ -1523,6 +1523,7 @@ document.querySelectorAll(".tabbtn").forEach(function(b){
     $("#statsView").hidden = state.tab!=="stats";
     if(state.tab==="stats") renderStats();
     if(state.tab==="reservations") renderReservationsTab();
+    $(".app").scrollTop = 0;
   });
 });
 
