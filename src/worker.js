@@ -585,7 +585,7 @@ async function handleDayOp(req, env, date) {
             "さん → " +
             (occupant.name || memberName(occupant.memberId)) +
             "さんへ。アプリで承認/却下してください。";
-          sendNotification(env, text);
+          await sendNotification(env, text);
         }
       }
       return json({ ok: true, day: data });
