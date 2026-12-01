@@ -374,7 +374,7 @@ function applyOp(data, op, memberId, payload) {
 async function sendNotification(env, text) {
   try {
     if (env.LINE_CHANNEL_ACCESS_TOKEN && env.LINE_TARGET_ID) {
-      await fetch("https://api.line.me/v2/bot/message/push", {
+      const res = await fetch("https://api.line.me/v2/bot/message/push", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -382,16 +382,18 @@ async function sendNotification(env, text) {
         },
         body: JSON.stringify({ to: env.LINE_TARGET_ID, messages: [{ type: "text", text }] }),
       });
+      if (!res.ok) console.error("line push failed", res.status, await res.text());
       return;
     }
     if (env.NOTIFY_WEBHOOK_URL) {
       const isDiscord = env.NOTIFY_WEBHOOK_URL.includes("discord.com");
       const body = isDiscord ? { content: text } : { text, content: text };
-      await fetch(env.NOTIFY_WEBHOOK_URL, {
+      const res = await fetch(env.NOTIFY_WEBHOOK_URL, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (!res.ok) console.error("webhook notify failed", res.status, await res.text());
     }
   } catch (e) {
     console.error("notify failed", e);
