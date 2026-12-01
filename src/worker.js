@@ -668,6 +668,21 @@ async function runReminder(cronExpr, env) {
   }
   const isMorningCheck = cronExpr === "0 22 * * *"; // 07:00 JST — check today
   const targetDate = isMorningCheck ? jstDateStr(0) : jstDateStr(1); // evening cron checks tomorrow
+
+  // Announce today's waste-disposal/solvent-pickup reservations once, the
+  // morning of the day they're actually due — not when they were created —
+  // so the reminder lands on whoever is around that day, not just the
+  // person who booked it. Weekend-eligible (pickups aren't tied to Tue/Thu).
+  if (isMorningCheck) {
+    const { results } = await env.DB
+      .prepare("SELECT message FROM reservations WHERE target_date = ? AND done = 0")
+      .bind(targetDate)
+      .all();
+    for (const row of results) {
+      await sendNotification(env, row.message);
+    }
+  }
+
   const dow = new Date(targetDate + "T00:00:00Z").getUTCDay();
   if (dow === 0 || dow === 6) return; // weekend, nothing scheduled
 
