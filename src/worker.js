@@ -264,10 +264,7 @@ async function handleLineWebhook(req, env) {
   return json({ ok: true });
 }
 
-async function sendIndividual(env, memberId, text) {
-  if (!env.LINE_CHANNEL_ACCESS_TOKEN || !memberId) return false;
-  const row = await env.DB.prepare("SELECT line_user_id FROM line_links WHERE member_id = ?").bind(memberId).first();
-  if (!row) return false;
+async function pushLineUser(env, lineUserId, text) {
   try {
     const res = await fetch("https://api.line.me/v2/bot/message/push", {
       method: "POST",
@@ -275,7 +272,7 @@ async function sendIndividual(env, memberId, text) {
         "content-type": "application/json",
         authorization: "Bearer " + env.LINE_CHANNEL_ACCESS_TOKEN,
       },
-      body: JSON.stringify({ to: row.line_user_id, messages: [{ type: "text", text }] }),
+      body: JSON.stringify({ to: lineUserId, messages: [{ type: "text", text }] }),
     });
     if (!res.ok) {
       console.error("line individual push failed", res.status, await res.text());
@@ -286,6 +283,23 @@ async function sendIndividual(env, memberId, text) {
     console.error("line individual push failed", e);
     return false;
   }
+}
+
+async function sendIndividual(env, memberId, text) {
+  if (!env.LINE_CHANNEL_ACCESS_TOKEN || !memberId) return false;
+  const row = await env.DB.prepare("SELECT line_user_id FROM line_links WHERE member_id = ?").bind(memberId).first();
+  if (!row) return false;
+  return pushLineUser(env, row.line_user_id, text);
+}
+
+// Reservation reminders (廃液・付着/汲み出し) also go individually to every
+// member who has linked their LINE account (line_links), in addition to the
+// group message, so linking in gets you a personal nudge even if you don't
+// check the group chat.
+async function sendToAllLinkedMembers(env, text) {
+  if (!env.LINE_CHANNEL_ACCESS_TOKEN) return;
+  const { results } = await env.DB.prepare("SELECT line_user_id FROM line_links").all();
+  for (const row of results) await pushLineUser(env, row.line_user_id, text);
 }
 
 async function handleLineDebug(req, env) {
@@ -659,8 +673,10 @@ async function handleCreateReservation(req, env) {
     .run();
   // Announce every reservation to the group as soon as it's made (the
   // in-app day-of popup, further down, is the separate same-day reminder
-  // for whoever opens the app that day).
+  // for whoever opens the app that day), plus a personal DM to everyone
+  // who's linked their LINE account.
   await sendNotification(env, message);
+  await sendToAllLinkedMembers(env, message);
   return json({ ok: true, id: res.meta.last_row_id, message });
 }
 
