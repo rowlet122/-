@@ -88,8 +88,11 @@ wrangler secret put NOTIFY_WEBHOOK_URL
 
 1. [LINE Developers](https://developers.line.biz/) で Messaging API チャンネルを作成し、「チャンネルアクセストークン」を発行する
 2. 作ったLINE公式アカウントを通知したいグループ（またはトーク）に招待する
-3. グループのトークID（`LINE_TARGET_ID`）を取得する（LINE Developersのコンソールや、Webhookログから確認できます。わからない場合は教えてください）
-4. 以下を登録する
+3. グループのトークID（`LINE_TARGET_ID`）を取得する。LINEにはグループIDを一覧で見る方法がないため、このアプリのWebhook（`/api/line/webhook`）をそのグループに招待した状態で誰かが一言発言すると、アプリ側が記録します。以下で直近10件まで確認できます（`あなたの管理パスワード`は`wrangler secret put ADMIN_PASSWORD`で設定したもの）
+   ```bash
+   curl -H "x-admin-password: あなたの管理パスワード" https://<your-worker>.workers.dev/api/admin/line-debug
+   ```
+4. 以下を登録する（複数グループに通知したい場合は、`LINE_TARGET_ID`にカンマ区切りで複数のグループIDを入れられます。例: `Cxxxxxxx1,Cxxxxxxx2`）
 
 ```bash
 wrangler secret put LINE_CHANNEL_ACCESS_TOKEN

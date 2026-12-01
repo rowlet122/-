@@ -198,9 +198,10 @@ async function replyLine(env, replyToken, text) {
 }
 
 // Handles two things from the LINE webhook:
-// 1. (setup helper) remembers the most recent group id seen, since there's
-//    no API to list a group's id — read back via GET /api/admin/line-debug
-//    and used as LINE_TARGET_ID. Harmless to leave registered afterward.
+// 1. (setup helper) remembers every distinct group id seen (up to 10, most
+//    recent first), since there's no API to list them — read back via
+//    GET /api/admin/line-debug. LINE_TARGET_ID can hold several, comma-
+//    separated, so the Bot can notify more than one group at once.
 // 2. (account linking) a 1:1 text message whose content exactly matches one
 //    of the fixed member names links that member_id to the sender's LINE
 //    userId, so sendIndividual() can DM them directly afterward.
@@ -209,10 +210,23 @@ async function handleLineWebhook(req, env) {
     const body = await req.json();
     for (const event of body.events || []) {
       if (event.source && event.source.type === "group" && event.source.groupId) {
+        const row = await env.DB.prepare("SELECT value FROM config WHERE key = 'line_debug'").first();
+        let seen = [];
+        if (row) {
+          try {
+            seen = JSON.parse(row.value);
+            if (!Array.isArray(seen)) seen = [];
+          } catch (e) {
+            seen = [];
+          }
+        }
+        seen = seen.filter((g) => g.groupId !== event.source.groupId);
+        seen.unshift({ groupId: event.source.groupId, capturedAt: new Date().toISOString() });
+        seen = seen.slice(0, 10);
         await env.DB.prepare(
           "INSERT INTO config (key, value) VALUES ('line_debug', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
         )
-          .bind(JSON.stringify({ groupId: event.source.groupId, capturedAt: new Date().toISOString() }))
+          .bind(JSON.stringify(seen))
           .run();
       }
 
@@ -277,8 +291,10 @@ async function sendIndividual(env, memberId, text) {
 async function handleLineDebug(req, env) {
   if (!isAdmin(req, env)) return json({ error: "forbidden" }, 403);
   const row = await env.DB.prepare("SELECT value FROM config WHERE key = 'line_debug'").first();
-  if (!row) return json({ groupId: null });
-  return json(JSON.parse(row.value));
+  if (!row) return json({ groups: [] });
+  let seen = JSON.parse(row.value);
+  if (!Array.isArray(seen)) seen = [seen]; // tolerate the old single-object shape
+  return json({ groups: seen });
 }
 
 async function handleAdminHolidays(req, env) {
@@ -445,15 +461,20 @@ function applyOp(data, op, memberId, payload) {
 async function sendNotification(env, text) {
   try {
     if (env.LINE_CHANNEL_ACCESS_TOKEN && env.LINE_TARGET_ID) {
-      const res = await fetch("https://api.line.me/v2/bot/message/push", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: "Bearer " + env.LINE_CHANNEL_ACCESS_TOKEN,
-        },
-        body: JSON.stringify({ to: env.LINE_TARGET_ID, messages: [{ type: "text", text }] }),
-      });
-      if (!res.ok) console.error("line push failed", res.status, await res.text());
+      // LINE_TARGET_ID can hold several group/user ids separated by commas,
+      // so the Bot can notify more than one group at once.
+      const targets = env.LINE_TARGET_ID.split(",").map((s) => s.trim()).filter(Boolean);
+      for (const to of targets) {
+        const res = await fetch("https://api.line.me/v2/bot/message/push", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: "Bearer " + env.LINE_CHANNEL_ACCESS_TOKEN,
+          },
+          body: JSON.stringify({ to, messages: [{ type: "text", text }] }),
+        });
+        if (!res.ok) console.error("line push failed", to, res.status, await res.text());
+      }
       return;
     }
     if (env.NOTIFY_WEBHOOK_URL) {
