@@ -197,7 +197,32 @@ async function replyLine(env, replyToken, text) {
   }
 }
 
-// Handles two things from the LINE webhook:
+// "見学 12/5 14:00-15:00" (or with a year: "2026/12/5") registers a lab-tour
+// reservation; "見学" alone (or "見学予定"/"見学一覧") queries the upcoming
+// list instead. Returns null if `text` isn't a registration command.
+function parseTourCommand(text) {
+  const m = text.match(/^見学\s+(\S+)\s+(\d{1,2}):(\d{2})\s*[-~〜]\s*(\d{1,2}):(\d{2})\s*$/);
+  if (!m) return null;
+  const dateParts = m[1].split(/[\/-]/).map(Number);
+  let y, mo, d;
+  if (dateParts.length === 3) [y, mo, d] = dateParts;
+  else if (dateParts.length === 2) {
+    [mo, d] = dateParts;
+    const todayJst = new Date(Date.now() + 9 * 3600 * 1000);
+    y = todayJst.getUTCFullYear();
+    const candidate = Date.UTC(y, mo - 1, d);
+    const todayOnly = Date.UTC(todayJst.getUTCFullYear(), todayJst.getUTCMonth(), todayJst.getUTCDate());
+    if (candidate < todayOnly) y += 1;
+  } else return null;
+  if (!mo || !d || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return {
+    targetDate: y + "-" + String(mo).padStart(2, "0") + "-" + String(d).padStart(2, "0"),
+    startTime: String(+m[2]).padStart(2, "0") + ":" + m[3],
+    endTime: String(+m[4]).padStart(2, "0") + ":" + m[5],
+  };
+}
+
+// Handles three things from the LINE webhook:
 // 1. (setup helper) remembers every distinct group id seen (up to 10, most
 //    recent first), since there's no API to list them — read back via
 //    GET /api/admin/line-debug. LINE_TARGET_ID can hold several, comma-
@@ -205,6 +230,8 @@ async function replyLine(env, replyToken, text) {
 // 2. (account linking) a 1:1 text message whose content exactly matches one
 //    of the fixed member names links that member_id to the sender's LINE
 //    userId, so sendIndividual() can DM them directly afterward.
+// 3. (lab-tour booking) "見学 ..." commands, from either a group or 1:1 chat
+//    — see parseTourCommand above.
 async function handleLineWebhook(req, env) {
   try {
     const body = await req.json();
@@ -230,31 +257,69 @@ async function handleLineWebhook(req, env) {
           .run();
       }
 
-      if (
-        event.type === "message" &&
-        event.message &&
-        event.message.type === "text" &&
-        event.source &&
-        event.source.type === "user" &&
-        event.source.userId
-      ) {
+      if (event.type === "message" && event.message && event.message.type === "text" && event.source) {
         const text = event.message.text.trim();
-        const member = MEMBERS.find((m) => m.name === text);
-        if (member) {
-          await env.DB.prepare(
-            "INSERT INTO line_links (member_id, line_user_id, created_at) VALUES (?, ?, ?) ON CONFLICT(member_id) DO UPDATE SET line_user_id = excluded.line_user_id"
-          )
-            .bind(member.id, event.source.userId, new Date().toISOString())
-            .run();
-          if (event.replyToken) {
-            await replyLine(env, event.replyToken, member.name + "さんとして登録しました。以後、個別の通知はここに届きます。");
-          }
-        } else if (event.replyToken) {
-          await replyLine(
-            env,
-            event.replyToken,
-            "名前が見つかりませんでした。掃除当番カレンダーに登録されている名前（高井・山本など）をそのまま送ってください。"
+        const isTourQuery = text === "見学" || text === "見学予定" || text === "見学一覧";
+        const tourBooking = text.startsWith("見学") ? parseTourCommand(text) : null;
+
+        if (isTourQuery) {
+          const { results } = await env.DB
+            .prepare(
+              "SELECT target_date, start_time, end_time FROM reservations WHERE kind='tour' AND done=0 AND target_date >= ? ORDER BY target_date, start_time"
+            )
+            .bind(jstDateStr(0))
+            .all();
+          const replyText = results.length
+            ? "📋 研究室見学の予定\n" +
+              results.map((r) => formatDateLabel(r.target_date) + " " + r.start_time + "-" + r.end_time).join("\n")
+            : "予定されている研究室見学はありません。";
+          if (event.replyToken) await replyLine(env, event.replyToken, replyText);
+        } else if (tourBooking) {
+          const message = buildReservationMessage(
+            "tour",
+            tourBooking.targetDate,
+            tourBooking.startTime,
+            tourBooking.endTime,
+            {},
+            false
           );
+          await env.DB.prepare(
+            "INSERT INTO reservations (kind, target_date, start_time, end_time, items, message, done, created_at) VALUES ('tour', ?, ?, ?, '{}', ?, 0, ?)"
+          )
+            .bind(tourBooking.targetDate, tourBooking.startTime, tourBooking.endTime, message, new Date().toISOString())
+            .run();
+          await sendToAllLinkedMembers(env, message);
+          // The bot's reply below is already visible to the group if that's
+          // where the command came from — only push to the group separately
+          // when booked from a 1:1 chat, so it doesn't post the same thing twice.
+          if (event.source.type !== "group") await sendNotification(env, message);
+          if (event.replyToken) await replyLine(env, event.replyToken, "登録しました！\n" + message);
+        } else if (text.startsWith("見学")) {
+          if (event.replyToken) {
+            await replyLine(
+              env,
+              event.replyToken,
+              "形式が正しくありません。「見学 12/5 14:00-15:00」のように送ってください。予定確認は「見学」とだけ送ってください。"
+            );
+          }
+        } else if (event.source.type === "user" && event.source.userId) {
+          const member = MEMBERS.find((m) => m.name === text);
+          if (member) {
+            await env.DB.prepare(
+              "INSERT INTO line_links (member_id, line_user_id, created_at) VALUES (?, ?, ?) ON CONFLICT(member_id) DO UPDATE SET line_user_id = excluded.line_user_id"
+            )
+              .bind(member.id, event.source.userId, new Date().toISOString())
+              .run();
+            if (event.replyToken) {
+              await replyLine(env, event.replyToken, member.name + "さんとして登録しました。以後、個別の通知はここに届きます。");
+            }
+          } else if (event.replyToken) {
+            await replyLine(
+              env,
+              event.replyToken,
+              "名前が見つかりませんでした。掃除当番カレンダーに登録されている名前（高井・山本など）をそのまま送ってください。"
+            );
+          }
         }
       }
     }
@@ -596,6 +661,8 @@ function buildReservationMessage(kind, targetDate, startTime, endTime, items, ch
   const lines = [formatDateLabel(targetDate)];
   if (kind === "pickup") {
     lines.push((items.solvent || "溶媒") + "汲み出し");
+  } else if (kind === "tour") {
+    lines.push("🏫 研究室見学");
   } else {
     for (const [key, label] of WASTE_ITEM_LABELS) {
       const n = Number(items[key]) || 0;
@@ -648,21 +715,21 @@ async function handleCreateReservation(req, env) {
   const { memberId } = await getAuthMemberId(req, env);
   const body = await req.json().catch(() => ({}));
   const { kind, targetDate, startTime, endTime, items } = body;
-  if (kind !== "waste" && kind !== "pickup") return json({ error: "bad_kind" }, 400);
+  if (kind !== "waste" && kind !== "pickup" && kind !== "tour") return json({ error: "bad_kind" }, 400);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate || "")) return json({ error: "bad_date" }, 400);
   if (!/^\d{2}:\d{2}$/.test(startTime || "") || !/^\d{2}:\d{2}$/.test(endTime || "")) {
     return json({ error: "bad_time" }, 400);
   }
-  const safeItems =
-    kind === "pickup"
-      ? { solvent: String(items && items.solvent ? items.solvent : "").slice(0, 60) }
-      : WASTE_ITEM_LABELS.reduce((acc, [key]) => {
-          acc[key] = Math.max(0, Math.min(99, Number(items && items[key]) || 0));
-          return acc;
-        }, {});
-  if (kind === "pickup" && !safeItems.solvent) return json({ error: "bad_items" }, 400);
-  if (kind === "waste" && WASTE_ITEM_LABELS.every(([key]) => safeItems[key] === 0)) {
-    return json({ error: "bad_items" }, 400);
+  let safeItems = {};
+  if (kind === "pickup") {
+    safeItems = { solvent: String(items && items.solvent ? items.solvent : "").slice(0, 60) };
+    if (!safeItems.solvent) return json({ error: "bad_items" }, 400);
+  } else if (kind === "waste") {
+    safeItems = WASTE_ITEM_LABELS.reduce((acc, [key]) => {
+      acc[key] = Math.max(0, Math.min(99, Number(items && items[key]) || 0));
+      return acc;
+    }, {});
+    if (WASTE_ITEM_LABELS.every(([key]) => safeItems[key] === 0)) return json({ error: "bad_items" }, 400);
   }
   const chaos = await isChaosEligible(env, memberId);
   const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems, chaos);
@@ -805,6 +872,19 @@ async function runReminder(cronExpr, env) {
   }
   const isMorningCheck = cronExpr === "0 22 * * *"; // 07:00 JST — check today
   const targetDate = isMorningCheck ? jstDateStr(0) : jstDateStr(1); // evening cron checks tomorrow
+
+  // Lab-tour bookings get a same-day reminder too, regardless of when they
+  // were made (weekend-eligible, unlike the cleaning-staffing check below).
+  if (isMorningCheck) {
+    const { results: tours } = await env.DB
+      .prepare("SELECT message FROM reservations WHERE kind = 'tour' AND target_date = ? AND done = 0")
+      .bind(targetDate)
+      .all();
+    for (const row of tours) {
+      await sendNotification(env, "⏰ 本日の予定です\n" + row.message);
+      await sendToAllLinkedMembers(env, "⏰ 本日の予定です\n" + row.message);
+    }
+  }
 
   const dow = new Date(targetDate + "T00:00:00Z").getUTCDay();
   if (dow === 0 || dow === 6) return; // weekend, nothing scheduled
