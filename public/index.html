@@ -1439,7 +1439,7 @@ function closeSlot(){ $("#slotOverlay").hidden = true; }
 
 function renderSlotShell(){
   var html = '<div class="sheet-handle"></div><div class="sheet-head">'+
-    '<div><h3>🎰 ドタキャン常習者スロット</h3><div class="sub">揃ったらグループに自動報告されます</div></div>'+
+    '<div><h3>🎰 ドタキャン常習者スロット</h3><div class="sub">揃ったら本人にLINEで個別報告されます</div></div>'+
     '<button class="closebtn" id="slotClose">✕</button></div>'+
     '<div class="slot-reels" id="slotReels">'+
     ["🎰","🎰","🎰"].map(function(e){ return '<div class="slot-reel spinning">'+e+'</div>'; }).join("")+
@@ -1481,7 +1481,7 @@ async function spinSlot(){
 
 function showSlotResult(result){
   var html = '<div class="slot-result '+(result.win?"win":"")+'">'+
-    (result.win ? "🎉🎊 当たり〜！！グループに報告しました 🎊🎉<br>掃除頑張ろうとして偉い！" : "残念、はずれ！")+
+    (result.win ? "🎉🎊 当たり〜！！LINEに個別で届いているはずです 🎊🎉<br>掃除頑張ろうとして偉い！" : "残念、はずれ！")+
     '</div><div class="btnrow"><button class="btn primary" id="slotSpin" style="flex:1;">もう一回回す</button></div>';
   $("#slotResultArea").innerHTML = html;
   $("#slotSpin").addEventListener("click", spinSlot);

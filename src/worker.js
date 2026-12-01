@@ -756,14 +756,8 @@ async function handleSlotSpin(req, env) {
     if (emojis[0] === emojis[1] && emojis[1] === emojis[2]) emojis[2] = pickChaosEmoji();
   }
   if (win) {
-    const text = chaosLine(
-      "🎰🎉当たり〜！！" +
-        memberName(memberId) +
-        "が引いた絵文字: " +
-        emojis.join("") +
-        "🎉🎰\n掃除頑張ろうとして偉い！"
-    );
-    await sendNotification(env, text);
+    const text = chaosLine("🎰🎉当たり〜！！あなたが引いた絵文字: " + emojis.join("") + "🎉🎰\n掃除頑張ろうとして偉い！");
+    await sendIndividual(env, memberId, text);
   }
   return json({ ok: true, win, emojis });
 }
