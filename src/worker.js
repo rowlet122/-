@@ -830,7 +830,18 @@ export default {
 
     if (path === "/manifest.json" && req.method === "GET") return handleManifest(env);
 
-    return env.ASSETS.fetch(req);
+    const assetRes = await env.ASSETS.fetch(req);
+    if (path === "/" || path === "/index.html") {
+      // Belt-and-suspenders against iOS WKWebView's home-screen "Web Clip"
+      // launch path reusing a stale cached copy of the shell even after the
+      // icon is deleted and re-added (that only clears the web-clip itself,
+      // not Safari's shared HTTP cache) — never let this document be cached
+      // at all, by the CDN or the device.
+      const res = new Response(assetRes.body, assetRes);
+      res.headers.set("cache-control", "no-store");
+      return res;
+    }
+    return assetRes;
   },
 
   async scheduled(event, env, ctx) {
