@@ -613,6 +613,12 @@ async function handleCreateReservation(req, env) {
   )
     .bind(kind, targetDate, startTime, endTime, JSON.stringify(safeItems), message, new Date().toISOString())
     .run();
+  // The daily 07:00 JST cron announces today's reservations, but that
+  // window may already have passed by the time this one was booked for
+  // today — so if it's for today, send it right away instead of silently
+  // missing today's announcement entirely. Future-dated ones still wait
+  // for the cron on their own day.
+  if (targetDate === jstDateStr(0)) await sendNotification(env, message);
   return json({ ok: true, id: res.meta.last_row_id, message });
 }
 
