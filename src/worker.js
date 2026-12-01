@@ -385,11 +385,14 @@ function formatDateLabel(dateStr) {
   return md + "(" + WEEKDAY_KANJI[d.getUTCDay()] + ")";
 }
 
-// A little easter egg for one specific member (高橋): their composed messages
-// get flooded with chaotic emoji, and they get access to a slot machine that
-// auto-reports a win to the notification channel. Harmless novelty, scoped
-// entirely to this one member's own login.
-const CHAOS_MEMBER_ID = "takahashi";
+// A little easter egg for whoever is currently a "ドタキャン常習者" (joined a
+// slot, then flipped it to absent, too many times in the trailing window):
+// their composed messages get flooded with chaotic emoji, and they get
+// access to a slot machine that auto-reports a win to the notification
+// channel. Tied to recent behavior, not a fixed member — eligibility is
+// re-checked on every request.
+const CHAOS_ABSENCE_WINDOW_DAYS = 30;
+const CHAOS_ABSENCE_THRESHOLD = 3;
 const CHAOS_EMOJI = [
   "🌈", "🥳", "🫪", "😹", "👊", "👹", "🥵", "👶", "💋", "👰🏻‍♂️",
   "🧌", "🧜🏿‍♂️", "🫃🏻", "👨🏻‍❤️‍💋‍👨🏿", "✨", "👙", "🩱", "👑", "🌝", "🏩", "💕",
@@ -403,7 +406,32 @@ function chaosLine(line) {
   return pre + " " + line + " " + post;
 }
 
-function buildReservationMessage(kind, targetDate, startTime, endTime, items, creatorId) {
+async function countRecentAbsences(env, memberId) {
+  if (!memberId) return 0;
+  const cutoff = new Date(Date.now() - CHAOS_ABSENCE_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
+  const { results } = await env.DB.prepare("SELECT data FROM days WHERE date >= ?").bind(cutoff).all();
+  let count = 0;
+  for (const row of results) {
+    let data;
+    try {
+      data = JSON.parse(row.data);
+    } catch (e) {
+      continue;
+    }
+    for (const key of ["slot1", "slot2"]) {
+      const s = data[key];
+      if (s && s.memberId === memberId && s.status === "absent") count++;
+    }
+  }
+  return count;
+}
+
+async function isChaosEligible(env, memberId) {
+  if (!memberId) return false;
+  return (await countRecentAbsences(env, memberId)) >= CHAOS_ABSENCE_THRESHOLD;
+}
+
+function buildReservationMessage(kind, targetDate, startTime, endTime, items, chaos) {
   const lines = [formatDateLabel(targetDate)];
   if (kind === "pickup") {
     lines.push((items.solvent || "溶媒") + "汲み出し");
@@ -415,13 +443,13 @@ function buildReservationMessage(kind, targetDate, startTime, endTime, items, cr
   }
   lines.push(startTime + "-" + endTime);
   lines.push("お願いします！");
-  if (creatorId === CHAOS_MEMBER_ID) return lines.map(chaosLine).join("\n");
+  if (chaos) return lines.map(chaosLine).join("\n");
   return lines.join("\n");
 }
 
 async function handleSlotSpin(req, env) {
   const { memberId } = await getAuthMemberId(req, env);
-  if (memberId !== CHAOS_MEMBER_ID) return json({ error: "forbidden" }, 403);
+  if (!(await isChaosEligible(env, memberId))) return json({ error: "forbidden" }, 403);
   const win = Math.random() < 0.5;
   let emojis;
   if (win) {
@@ -432,7 +460,7 @@ async function handleSlotSpin(req, env) {
     if (emojis[0] === emojis[1] && emojis[1] === emojis[2]) emojis[2] = pickChaosEmoji();
   }
   if (win) {
-    const text = chaosLine("🎰🎉当たり〜！！高橋が引いた絵文字: " + emojis.join("") + "🎉🎰");
+    const text = chaosLine("🎰🎉当たり〜！！" + memberName(memberId) + "が引いた絵文字: " + emojis.join("") + "🎉🎰");
     await sendNotification(env, text);
   }
   return json({ ok: true, win, emojis });
@@ -475,7 +503,8 @@ async function handleCreateReservation(req, env) {
   if (kind === "waste" && WASTE_ITEM_LABELS.every(([key]) => safeItems[key] === 0)) {
     return json({ error: "bad_items" }, 400);
   }
-  const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems, memberId);
+  const chaos = await isChaosEligible(env, memberId);
+  const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems, chaos);
   const res = await env.DB.prepare(
     "INSERT INTO reservations (kind, target_date, start_time, end_time, items, message, done, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)"
   )
