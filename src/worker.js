@@ -667,6 +667,34 @@ async function countRecentAbsences(env, memberId) {
   return count;
 }
 
+// True if this member's most recent 2 assigned slots (across all of
+// `days`, newest first) were BOTH marked absent with no successful
+// attendance in between — i.e. they're currently on a 2-in-a-row streak,
+// even if that's not (yet) 3 within the trailing 30 days.
+async function hasTwoConsecutiveAbsences(env, memberId) {
+  if (!memberId) return false;
+  const { results } = await env.DB.prepare("SELECT data FROM days ORDER BY date DESC").all();
+  let consecutive = 0;
+  for (const row of results) {
+    let data;
+    try {
+      data = JSON.parse(row.data);
+    } catch (e) {
+      continue;
+    }
+    const slots = [data.slot1, data.slot2].filter((s) => s && s.memberId === memberId);
+    for (const s of slots) {
+      if (s.status === "absent") {
+        consecutive++;
+        if (consecutive >= 2) return true;
+      } else {
+        return false; // most recent-so-far assignment wasn't absent — streak already broken
+      }
+    }
+  }
+  return false;
+}
+
 // Temporary manual overrides, per request: force chaos-mode on for these
 // members through the end of this month regardless of their actual recent
 // dotakyan count. `slot` controls the slot machine specifically — 山本
@@ -685,6 +713,7 @@ function findChaosOverride(memberId) {
 async function isChaosEligible(env, memberId) {
   if (!memberId) return false;
   if (findChaosOverride(memberId)) return true;
+  if (await hasTwoConsecutiveAbsences(env, memberId)) return true;
   return (await countRecentAbsences(env, memberId)) >= CHAOS_ABSENCE_THRESHOLD;
 }
 
@@ -692,6 +721,7 @@ async function isSlotEligible(env, memberId) {
   if (!memberId) return false;
   const override = findChaosOverride(memberId);
   if (override) return override.slot;
+  if (await hasTwoConsecutiveAbsences(env, memberId)) return true;
   return (await countRecentAbsences(env, memberId)) >= CHAOS_ABSENCE_THRESHOLD;
 }
 

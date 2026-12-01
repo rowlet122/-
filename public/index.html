@@ -993,6 +993,9 @@ async function init(){
   await refreshState();
   renderLogin();
   checkTodayReservationPopup();
+  // Habitual latecomers/no-shows get the slot forced on them the moment
+  // they open the app — no need to tap the 🎰 button themselves.
+  if(isSlotEligible()) openSlot();
   setInterval(refreshState, 15000);
 }
 
@@ -1137,6 +1140,27 @@ function countRecentAbsences(memberId){
   });
   return count;
 }
+// True if this member's most recent 2 assigned slots (newest first) were
+// BOTH marked absent with no successful attendance in between. Mirrors
+// worker.js's hasTwoConsecutiveAbsences().
+function hasTwoConsecutiveAbsences(memberId){
+  if(!memberId) return false;
+  var dates = Array.from(state.days.keys()).sort().reverse();
+  var consecutive = 0;
+  for(var i=0;i<dates.length;i++){
+    var data = state.days.get(dates[i]);
+    var slots = [data.slot1, data.slot2].filter(function(s){ return s && s.memberId===memberId; });
+    for(var j=0;j<slots.length;j++){
+      if(slots[j].status==="absent"){
+        consecutive++;
+        if(consecutive>=2) return true;
+      } else {
+        return false;
+      }
+    }
+  }
+  return false;
+}
 // Temporary manual overrides, per request: force chaos-mode on for these
 // members through the end of this month regardless of their actual recent
 // dotakyan count. `slot` controls the slot machine specifically — 山本
@@ -1156,11 +1180,13 @@ function findChaosOverride(memberId){
 }
 function isChaosEligible(){
   if(findChaosOverride(state.memberId)) return true;
+  if(hasTwoConsecutiveAbsences(state.memberId)) return true;
   return countRecentAbsences(state.memberId) >= CHAOS_ABSENCE_THRESHOLD;
 }
 function isSlotEligible(){
   var override = findChaosOverride(state.memberId);
   if(override) return override.slot;
+  if(hasTwoConsecutiveAbsences(state.memberId)) return true;
   return countRecentAbsences(state.memberId) >= CHAOS_ABSENCE_THRESHOLD;
 }
 
