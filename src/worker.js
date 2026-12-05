@@ -626,106 +626,7 @@ function formatDateLabel(dateStr) {
   return md + "(" + WEEKDAY_KANJI[d.getUTCDay()] + ")";
 }
 
-// A little easter egg for whoever is currently a "ドタキャン常習者" (joined a
-// slot, then flipped it to absent, too many times in the trailing window):
-// their composed messages get flooded with chaotic emoji, and they get
-// access to a slot machine that auto-reports a win to the notification
-// channel. Tied to recent behavior, not a fixed member — eligibility is
-// re-checked on every request.
-const CHAOS_ABSENCE_WINDOW_DAYS = 30;
-const CHAOS_ABSENCE_THRESHOLD = 3;
-const CHAOS_EMOJI = [
-  "🌈", "🥳", "🫪", "😹", "👊", "👹", "🥵", "👶", "💋", "👰🏻‍♂️",
-  "🧌", "🧜🏿‍♂️", "🫃🏻", "👨🏻‍❤️‍💋‍👨🏿", "✨", "👙", "🩱", "👑", "🌝", "🏩", "💕",
-];
-function pickChaosEmoji() {
-  return CHAOS_EMOJI[Math.floor(Math.random() * CHAOS_EMOJI.length)];
-}
-function chaosLine(line) {
-  const pre = Array.from({ length: 2 + Math.floor(Math.random() * 3) }, pickChaosEmoji).join("");
-  const post = Array.from({ length: 2 + Math.floor(Math.random() * 3) }, pickChaosEmoji).join("");
-  return pre + " " + line + " " + post;
-}
-
-async function countRecentAbsences(env, memberId) {
-  if (!memberId) return 0;
-  const cutoff = new Date(Date.now() - CHAOS_ABSENCE_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
-  const { results } = await env.DB.prepare("SELECT data FROM days WHERE date >= ?").bind(cutoff).all();
-  let count = 0;
-  for (const row of results) {
-    let data;
-    try {
-      data = JSON.parse(row.data);
-    } catch (e) {
-      continue;
-    }
-    for (const key of ["slot1", "slot2"]) {
-      const s = data[key];
-      if (s && s.memberId === memberId && s.status === "absent") count++;
-    }
-  }
-  return count;
-}
-
-// True if this member's most recent 2 assigned slots (across all of
-// `days`, newest first) were BOTH marked absent with no successful
-// attendance in between — i.e. they're currently on a 2-in-a-row streak,
-// even if that's not (yet) 3 within the trailing 30 days.
-async function hasTwoConsecutiveAbsences(env, memberId) {
-  if (!memberId) return false;
-  const { results } = await env.DB.prepare("SELECT data FROM days ORDER BY date DESC").all();
-  let consecutive = 0;
-  for (const row of results) {
-    let data;
-    try {
-      data = JSON.parse(row.data);
-    } catch (e) {
-      continue;
-    }
-    const slots = [data.slot1, data.slot2].filter((s) => s && s.memberId === memberId);
-    for (const s of slots) {
-      if (s.status === "absent") {
-        consecutive++;
-        if (consecutive >= 2) return true;
-      } else {
-        return false; // most recent-so-far assignment wasn't absent — streak already broken
-      }
-    }
-  }
-  return false;
-}
-
-// Temporary manual overrides, per request: force chaos-mode on for these
-// members through the end of this month regardless of their actual recent
-// dotakyan count. `slot` controls the slot machine specifically — 山本
-// wants the chaos look/emoji flooding but not the slot machine or its
-// win-report notification. Remove (or move the date) after 2026-12-31.
-const CHAOS_MANUAL_OVERRIDES = [
-  { memberId: "takahashi", until: "2026-12-31", slot: true },
-  { memberId: "yamamoto", until: "2026-12-31", slot: false },
-];
-
-function findChaosOverride(memberId) {
-  const today = jstDateStr(0);
-  return CHAOS_MANUAL_OVERRIDES.find((o) => o.memberId === memberId && today <= o.until) || null;
-}
-
-async function isChaosEligible(env, memberId) {
-  if (!memberId) return false;
-  if (findChaosOverride(memberId)) return true;
-  if (await hasTwoConsecutiveAbsences(env, memberId)) return true;
-  return (await countRecentAbsences(env, memberId)) >= CHAOS_ABSENCE_THRESHOLD;
-}
-
-async function isSlotEligible(env, memberId) {
-  if (!memberId) return false;
-  const override = findChaosOverride(memberId);
-  if (override) return override.slot;
-  if (await hasTwoConsecutiveAbsences(env, memberId)) return true;
-  return (await countRecentAbsences(env, memberId)) >= CHAOS_ABSENCE_THRESHOLD;
-}
-
-function buildReservationMessage(kind, targetDate, startTime, endTime, items, chaos) {
+function buildReservationMessage(kind, targetDate, startTime, endTime, items) {
   const lines = [formatDateLabel(targetDate)];
   if (kind === "pickup") {
     lines.push((items.solvent || "溶媒") + "汲み出し");
@@ -739,27 +640,7 @@ function buildReservationMessage(kind, targetDate, startTime, endTime, items, ch
   }
   lines.push(kind === "tour" ? startTime : startTime + "-" + endTime);
   lines.push("お願いします！");
-  if (chaos) return lines.map(chaosLine).join("\n");
   return lines.join("\n");
-}
-
-async function handleSlotSpin(req, env) {
-  const { memberId } = await getAuthMemberId(req, env);
-  if (!(await isSlotEligible(env, memberId))) return json({ error: "forbidden" }, 403);
-  const win = Math.random() < 0.5;
-  let emojis;
-  if (win) {
-    const e = pickChaosEmoji();
-    emojis = [e, e, e];
-  } else {
-    emojis = [pickChaosEmoji(), pickChaosEmoji(), pickChaosEmoji()];
-    if (emojis[0] === emojis[1] && emojis[1] === emojis[2]) emojis[2] = pickChaosEmoji();
-  }
-  if (win) {
-    const text = chaosLine("🎰🎉当たり〜！！あなたが引いた絵文字: " + emojis.join("") + "🎉🎰\n掃除頑張ろうとして偉い！");
-    await sendIndividual(env, memberId, text);
-  }
-  return json({ ok: true, win, emojis });
 }
 
 async function handleListReservations(env) {
@@ -801,8 +682,7 @@ async function handleCreateReservation(req, env) {
   } else if (kind === "tour") {
     safeItems = { name: String(items && items.name ? items.name : "").slice(0, 60) };
   }
-  const chaos = await isChaosEligible(env, memberId);
-  const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems, chaos);
+  const message = buildReservationMessage(kind, targetDate, startTime, endTime, safeItems);
   const res = await env.DB.prepare(
     "INSERT INTO reservations (kind, target_date, start_time, end_time, items, message, done, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)"
   )
@@ -1011,7 +891,6 @@ export default {
     if (reservationMatch && req.method === "DELETE") return handleDeleteReservation(env, reservationMatch[1]);
     const reservationDoneMatch = path.match(/^\/api\/reservations\/(\d+)\/done$/);
     if (reservationDoneMatch && req.method === "POST") return handleReservationDone(req, env, reservationDoneMatch[1]);
-    if (path === "/api/slot/spin" && req.method === "POST") return handleSlotSpin(req, env);
 
     if (path.startsWith("/api/")) return json({ error: "not_found" }, 404);
 
