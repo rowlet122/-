@@ -210,26 +210,42 @@ function normalizeCommandText(text) {
     .trim();
 }
 
+// A bare year is omitted, so the next occurrence of mo/d (today or later)
+// is assumed; shared by both the "12/5"-style and "1208"-style date forms.
+function resolveTourYear(mo, d) {
+  const todayJst = new Date(Date.now() + 9 * 3600 * 1000);
+  let y = todayJst.getUTCFullYear();
+  const candidate = Date.UTC(y, mo - 1, d);
+  const todayOnly = Date.UTC(todayJst.getUTCFullYear(), todayJst.getUTCMonth(), todayJst.getUTCDate());
+  if (candidate < todayOnly) y += 1;
+  return y;
+}
+
 // "見学 12/5 1400" (or with a year: "2026/12/5 1400", or "14:00" with a
-// colon), optionally followed by a free-text name/group:
-// "見学 12/5 1400 ○○高校". "見学" alone (or "見学予定"/"見学一覧") queries
-// the upcoming list instead. Returns null if `text` isn't a registration
-// command.
+// colon, or a slash-less "1208" for 12/8), optionally followed by a
+// free-text name/group: "見学 12/5 1400 ○○高校". "見学" alone (or
+// "見学予定"/"見学一覧") queries the upcoming list instead. Returns null if
+// `text` isn't a registration command.
 function parseTourCommand(rawText) {
   const text = normalizeCommandText(rawText);
   const m = text.match(/^見学\s+(\S+)\s+(\d{1,2}:\d{2}|\d{3,4})(?:\s+(.+))?\s*$/);
   if (!m) return null;
-  const dateParts = m[1].split(/[\/-]/).map(Number);
+  const dateStr = m[1];
   let y, mo, d;
-  if (dateParts.length === 3) [y, mo, d] = dateParts;
-  else if (dateParts.length === 2) {
-    [mo, d] = dateParts;
-    const todayJst = new Date(Date.now() + 9 * 3600 * 1000);
-    y = todayJst.getUTCFullYear();
-    const candidate = Date.UTC(y, mo - 1, d);
-    const todayOnly = Date.UTC(todayJst.getUTCFullYear(), todayJst.getUTCMonth(), todayJst.getUTCDate());
-    if (candidate < todayOnly) y += 1;
-  } else return null;
+  if (/^\d{3,4}$/.test(dateStr)) {
+    // No separator: trailing 2 digits are the day, the rest is the month.
+    const mmdd = dateStr.padStart(4, "0");
+    mo = +mmdd.slice(0, 2);
+    d = +mmdd.slice(2);
+    y = resolveTourYear(mo, d);
+  } else {
+    const dateParts = dateStr.split(/[\/-]/).map(Number);
+    if (dateParts.length === 3) [y, mo, d] = dateParts;
+    else if (dateParts.length === 2) {
+      [mo, d] = dateParts;
+      y = resolveTourYear(mo, d);
+    } else return null;
+  }
   if (!mo || !d || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
   const hhmm = m[2].includes(":") ? m[2].replace(":", "").padStart(4, "0") : m[2].padStart(4, "0");
   const hh = +hhmm.slice(0, 2);
@@ -278,7 +294,12 @@ async function handleLineWebhook(req, env) {
       }
 
       if (event.type === "message" && event.message && event.message.type === "text" && event.source) {
-        const text = event.message.text.trim();
+        // A leading "/mute" (e.g. "/mute 見学 12/8 1400") registers the tour
+        // without pushing anything to the group — useful when booking from a
+        // 1:1 chat but not wanting to announce it there.
+        const muteMatch = event.message.text.trim().match(/^\/mute\s+([\s\S]+)$/i);
+        const muted = !!muteMatch;
+        const text = muted ? muteMatch[1].trim() : event.message.text.trim();
         const isTourQuery = text === "見学" || text === "見学予定" || text === "見学一覧";
         const tourBooking = text.startsWith("見学") ? parseTourCommand(text) : null;
 
@@ -311,8 +332,7 @@ async function handleLineWebhook(req, env) {
             tourBooking.targetDate,
             tourBooking.startTime,
             tourBooking.startTime,
-            tourItems,
-            false
+            tourItems
           );
           await env.DB.prepare(
             "INSERT INTO reservations (kind, target_date, start_time, end_time, items, message, done, created_at) VALUES ('tour', ?, ?, ?, ?, ?, 0, ?)"
@@ -326,11 +346,12 @@ async function handleLineWebhook(req, env) {
               new Date().toISOString()
             )
             .run();
-          await sendToAllLinkedMembers(env, message);
           // The bot's reply below is already visible to the group if that's
           // where the command came from — only push to the group separately
           // when booked from a 1:1 chat, so it doesn't post the same thing twice.
-          if (event.source.type !== "group") await sendNotification(env, message);
+          // "/mute" skips this push entirely. No individual DM broadcast here
+          // (unlike waste/pickup reservations) — only the group hears about it.
+          if (!muted && event.source.type !== "group") await sendNotification(env, message);
           if (event.replyToken) await replyLine(env, event.replyToken, "登録しました！\n" + message);
         } else if (text.startsWith("見学")) {
           if (event.replyToken) {
