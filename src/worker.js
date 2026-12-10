@@ -844,6 +844,12 @@ async function runReminder(cronExpr, env) {
     }
   }
 
+  // Cleaning duty is paused from 2026-12-14 onward (lab decision) - no
+  // under-staffed notifications for dates on or after it. Remove this guard
+  // once duty resumes.
+  const CLEANING_PAUSE_FROM = "2026-12-14";
+  if (targetDate >= CLEANING_PAUSE_FROM) return;
+
   const dow = new Date(targetDate + "T00:00:00Z").getUTCDay();
   if (dow === 0 || dow === 6) return; // weekend, nothing scheduled
 
