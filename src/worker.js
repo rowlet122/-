@@ -416,16 +416,6 @@ async function sendIndividual(env, memberId, text) {
   return pushLineUser(env, row.line_user_id, text);
 }
 
-// Reservation reminders (廃液・付着/汲み出し) also go individually to every
-// member who has linked their LINE account (line_links), in addition to the
-// group message, so linking in gets you a personal nudge even if you don't
-// check the group chat.
-async function sendToAllLinkedMembers(env, text) {
-  if (!env.LINE_CHANNEL_ACCESS_TOKEN) return;
-  const { results } = await env.DB.prepare("SELECT line_user_id FROM line_links").all();
-  for (const row of results) await pushLineUser(env, row.line_user_id, text);
-}
-
 async function handleLineDebug(req, env) {
   if (!isAdmin(req, env)) return json({ error: "forbidden" }, 403);
   const row = await env.DB.prepare("SELECT value FROM config WHERE key = 'line_debug'").first();
@@ -711,10 +701,8 @@ async function handleCreateReservation(req, env) {
     .run();
   // Announce every reservation to the group as soon as it's made (the
   // in-app day-of popup, further down, is the separate same-day reminder
-  // for whoever opens the app that day), plus a personal DM to everyone
-  // who's linked their LINE account.
+  // for whoever opens the app that day).
   await sendNotification(env, message);
-  await sendToAllLinkedMembers(env, message);
   return json({ ok: true, id: res.meta.last_row_id, message });
 }
 
@@ -853,7 +841,6 @@ async function runReminder(cronExpr, env) {
       .all();
     for (const row of tours) {
       await sendNotification(env, "⏰ 本日の予定です\n" + row.message);
-      await sendToAllLinkedMembers(env, "⏰ 本日の予定です\n" + row.message);
     }
   }
 
